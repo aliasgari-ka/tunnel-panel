@@ -5412,6 +5412,8 @@ function igpxWire(box) {
 const IGSHORT = { IG: ['📸', 'Instagram'], GOOGLE: ['✨', 'Google'], YTM: ['🎵', 'YT Music'], ADULT: ['🔞', 'Adult'], SPOTIFY: ['🎧', 'Spotify'], SCLOUD: ['☁️', 'SoundCloud'], SNAP: ['👻', 'Snapchat'], CUSTOM: ['🌐', 'My sites'] };
 // a service the short list does not have yet (new ones: ChatGPT, Shazam, …) gets its name, not a crash
 const igShort = (g) => IGSHORT[g] || ['•', IGSV[g] || g];
+// the word in a route-table cell (short; the full name is in its tip)
+const igCellW = (v) => v === 'proxy' ? 'Auto outbound' : igViaS(v);
 const igViaS = (v) => { v = v || ''; if (v === 'proxy') return 'Outbounds · Auto'; if (/^proxy\d+$/.test(v)) return 'Outbound ' + v.slice(5); return { warp: 'WARP', warp6: 'WARP IPv6', ipv6: 'IPv6', direct: 'Direct' }[v] || v || '—'; };
 // [dot class, why] of one service's route on one server: '' = nothing to say (direct, not checked)
 function igCellHealth(s, g, v) {
@@ -5461,43 +5463,58 @@ function igMatrix(box) {
   // pending changes of servers no longer here (other View, agent gone) are dropped
   Object.keys(IG.pend).forEach(id => { if (!L.some(s => s.id === id)) delete IG.pend[id]; });
   const phone = matchMedia('(max-width: 720px)').matches, more = recall('tp-igmore') === '1';
-  const cols = more ? Object.keys(IGSV) : ['IG', 'GOOGLE', 'YTM'];
+  // "All services": the services in their groups (AI, social, …); one group or all of them
+  const fa = window.tpLang === 'fa', catName = (c) => fa ? c[2] : c[1];
+  const cats = IGCATS.map(c => [c, c[3].filter(g => IGSV[g])]).concat([[['other', 'Other', 'سایر'], Object.keys(IGSV).filter(g => !IGCATS.some(c => c[3].includes(g)))]]).filter(x => x[1].length);
+  const grp = more ? recall('tp-iggrp') : '';
+  let shown = cats.filter(x => !grp || x[0][0] === grp); if (!shown.length) shown = cats;
+  const cols = more ? shown.flatMap(x => x[1]) : ['IG', 'GOOGLE', 'YTM'];
+  const g0 = new Set(more && shown.length > 1 ? shown.slice(1).map(x => x[1][0]) : []); // first column of a group: a line before it
+  const svIco = (g) => IGSVC[g] ? `<i class="mico" style="--bc:${IGSVC[g][2]}" aria-hidden="true" data-notr>${IGSVC[g][1]}</i>` : `<span class="mi">${igShort(g)[0]}</span>`;
+  const svName = (g) => IGSHORT[g] ? igShort(g)[1] : IGSV[g];
+  // one cell: the route as a short coloured word and its dot; the native picker lies over it (invisible)
   const cell = (s, g) => {
     const v = igMatVal(s, g), cur = igMatCur(s, g), chg = v !== cur, [hc, ht] = igCellHealth(s, g, v);
     const tip = (chg ? `now: ${igViaW(cur, s.info)} → after Apply: ${igViaW(v, s.info)}` : igViaW(v, s.info)) + (ht ? ' · ' + ht : '');
-    return `<span class="mc${v === 'direct' && !chg ? ' q' : ''}${chg ? ' chg' : ''}" title="${esc(tip)}"><i class="igd ${chg ? 'pend' : hc}"></i><select data-s="${esc(s.id)}" data-g="${g}" class="${igViaC(v)}" aria-label="${esc(IGSV[g])}">${igMatOpts(s, g, cur).map(o => `<option value="${o}"${o === v ? ' selected' : ''}>${esc(igViaS(o))}</option>`).join('')}</select></span>`;
+    return `<label class="mc ${igViaC(v)}${v === 'direct' && !chg ? ' q' : ''}${chg ? ' chg' : ''}" title="${esc(tip)}"><i class="igd ${chg ? 'pend' : hc}"></i><span class="mw">${esc(igCellW(v))}</span><select data-s="${esc(s.id)}" data-g="${g}" aria-label="${esc(IGSV[g] + ' · ' + s.name)}">${igMatOpts(s, g, cur).map(o => `<option value="${o}"${o === v ? ' selected' : ''}>${esc(igViaS(o))}</option>`).join('')}</select></label>`;
   };
   // the folded services in one cell: only the ones not direct
   const rest = (s) => {
     const x = IGWIDE.filter(g => igMatVal(s, g) !== 'direct' || (IG.pend[s.id] || {})[g]);
-    return x.length ? x.map(g => { const v = igMatVal(s, g), [hc] = igCellHealth(s, g, v); return `<span class="mrest${(IG.pend[s.id] || {})[g] ? ' chg' : ''}" title="${esc(IGSV[g] + ': ' + igViaW(v, s.info))}">${igShort(g)[0]} <b class="${igViaC(v)}">${esc(igViaS(v))}</b>${hc === 'bad' || hc === 'warn' ? `<i class="igd ${hc}"></i>` : ''}</span>`; }).join('') : '<span class="faint">all direct</span>';
+    return x.length ? x.map(g => { const v = igMatVal(s, g), [hc] = igCellHealth(s, g, v); return `<span class="mrest${(IG.pend[s.id] || {})[g] ? ' chg' : ''}" title="${esc(IGSV[g] + ': ' + igViaW(v, s.info))}">${igShort(g)[0]} <b class="${igViaC(v)}">${esc(igCellW(v))}</b>${hc === 'bad' || hc === 'warn' ? `<i class="igd ${hc}"></i>` : ''}</span>`; }).join('') : '<span class="faint">all direct</span>';
   };
   const allSel = (g) => {
     const v = IG.allSel[g] || '', pl = v && igAllPlan(L, g, v);
     const opts = ['direct', 'warp', 'warp6', 'ipv6', 'proxy'].concat(Array.from({ length: Math.max(0, ...L.map(s => +s.info.proxies || 0)) }, (_, k) => 'proxy' + (k + 1))).filter(o => !(IGWIDE.includes(g) && ['warp6', 'ipv6'].includes(o)));
-    return `<span class="mc all${v ? ' chg' : ''}"><select data-all="${g}" aria-label="${esc(IGSV[g])}"><option value="">all…</option>${opts.map(o => `<option value="${o}"${o === v ? ' selected' : ''}>${esc(igViaS(o))}</option>`).join('')}</select></span>${pl ? `<small class="mprev" title="${esc(pl.skip.map(([s, w]) => s.name + ': ' + w).join('\n'))}"><b data-notr>${pl.ch.length}</b> <span>to change</span>${pl.skip.length ? ` · <b data-notr>${pl.skip.length}</b> <span>left as is</span>` : ''}</small>` : ''}`;
+    return `<label class="mc all${v ? ' chg ' + igViaC(v) : ''}" title="${esc(IGSV[g])}"><span class="mw">${v ? esc(igCellW(v)) : 'all…'}</span><select data-all="${g}" aria-label="${esc(IGSV[g])}"><option value="">all…</option>${opts.map(o => `<option value="${o}"${o === v ? ' selected' : ''}>${esc(igViaS(o))}</option>`).join('')}</select></label>${pl ? `<small class="mprev" title="${esc(pl.skip.map(([s, w]) => s.name + ': ' + w).join('\n'))}"><b data-notr>${pl.ch.length}</b> <span>to change</span>${pl.skip.length ? ` · <b data-notr>${pl.skip.length}</b> <span>left as is</span>` : ''}</small>` : ''}`;
   };
   const srvDot = (s) => { const w = IGST[s.info.state] || [s.info.state, 'bad']; return `<i class="igd ${w[1] === 'on' ? 'ok' : w[1] === 'warn' ? 'warn' : w[1] === 'auto' ? 'auto' : w[1] === 'acc' || w[1] === 'off' ? 'none' : 'bad'}" title="${esc(w[0])}"></i>`; };
   const P = igPendList(L), nsrv = new Set(P.map(x => x.s.id)).size;
   const R = (IG.runs || {}).routes;
   const lastRun = R ? `<button class="linkb" data-igrlast title="the result of the last Apply"><span>last Apply</span> <span>${esc(igAgo(Date.now() / 1000 - (R.end || R.at)))}</span> ${igRunSum(R)}</button>` : '';
-  const head = `<div class="mhead"><span class="mlegend"><span><i class="igd ok"></i>works</span><span><i class="igd bad"></i>fails</span><span><i class="igd none"></i>not checked</span><span><i class="igd pend"></i>not applied yet</span></span><span class="grow"></span>${lastRun}
-    <button class="btn sm" data-igmore>${more ? 'Fewer services' : 'All services'}</button></div>`;
+  const grpBar = more ? `<div class="mgrp"><button class="${shown.length > 1 ? 'on' : ''}" data-iggrp=""><span>All groups</span> <span class="count" data-notr>${Object.keys(IGSV).length}</span></button>${cats.map(([c, k]) => `<button class="${shown.length === 1 && grp === c[0] ? 'on' : ''}" data-iggrp="${c[0]}"><span data-notr>${esc(catName(c))}</span> <span class="count" data-notr>${k.length}</span></button>`).join('')}</div>` : '';
+  const head = `<div class="mhead"><span class="mlegend"><span><i class="igd ok"></i>works</span><span><i class="igd bad"></i>fails</span><span><i class="igd none"></i>not checked</span><span><i class="igd pend"></i>not applied yet</span><span><b class="mdash">–</b><span>Direct</span></span></span><span class="grow"></span>${lastRun}
+    <button class="btn sm" data-igmore>${more ? 'Fewer services' : 'All services'}</button></div>${grpBar}`;
   const bar = P.length ? `<div class="mbar"><span><b data-notr>${P.length}</b> <span>${P.length > 1 ? 'changes' : 'change'}</span> · <b data-notr>${nsrv}</b> <span>${nsrv > 1 ? 'servers' : 'server'}</span></span><span class="grow"></span><button class="btn sm" data-igreset>Reset</button><button class="btn sm pri" data-igrev>Review & apply</button></div>` : '';
   const offTxt = off.length ? `<div class="mdesc"><span>Not in the table (offline or no agent):</span> <span data-notr>${esc(off.map(s => s.name).join(', '))}</span></div>` : '';
+  // phone: the rows of one server card, the group's name above its services
+  const prows = (f) => (more ? shown : [[null, cols]]).map(([c, k]) => (c && shown.length > 1 ? `<div class="mrow mcat" data-notr>${esc(catName(c))}</div>` : '') + k.map(g => `<div class="mrow"><span class="ml">${svIco(g)} ${esc(svName(g))}</span><span class="mv">${f(g)}</span></div>`).join('')).join('');
   if (phone) {
     box.innerHTML = `<div class="card pad mat mlist">${head}
-      <details class="mall"${Object.values(IG.allSel).some(Boolean) ? ' open' : ''}><summary>Set one service on every server</summary><div class="mrows">${cols.map(g => `<div class="mrow"><span class="ml">${igShort(g)[0]} ${esc(IGSV[g])}</span><span class="mv">${allSel(g)}</span></div>`).join('')}</div></details>
-      ${L.map(s => `<div class="msrv${IG.pend[s.id] ? ' chg' : ''}"><div class="mname">${srvDot(s)}<b data-notr>${esc(s.name)}</b> ${igOwner(s)}</div><div class="mrows">${cols.map(g => `<div class="mrow"><span class="ml">${igShort(g)[0]} ${esc(IGSV[g])}</span><span class="mv">${cell(s, g)}</span></div>`).join('')}
+      <details class="mall"${Object.values(IG.allSel).some(Boolean) ? ' open' : ''}><summary>Set one service on every server</summary><div class="mrows">${prows(allSel)}</div></details>
+      ${L.map(s => `<div class="msrv${IG.pend[s.id] ? ' chg' : ''}"><div class="mname">${srvDot(s)}<b data-notr>${esc(s.name)}</b> ${igOwner(s)}</div><div class="mrows">${prows(g => cell(s, g))}
         ${more ? '' : `<div class="mrow"><span class="ml faint">Others</span><span class="mv mrestc">${rest(s)}</span></div>`}</div></div>`).join('')}
       ${offTxt}${bar}</div>`;
   } else {
-    box.innerHTML = `<div class="card pad mat">${head}<div class="mscroll"><table class="mtab"><thead><tr><th class="ms">Server</th>${cols.map(g => `<th title="${esc(IGSV[g])}"><span class="mi">${igShort(g)[0]}</span> ${esc(igShort(g)[1])}</th>`).join('')}${more ? '' : `<th title="${esc(IGWIDE.map(g => IGSV[g]).join(' · '))}">Others</th>`}</tr></thead><tbody>
-      <tr class="mallr"><th class="ms">All servers →</th>${cols.map(g => `<td>${allSel(g)}</td>`).join('')}${more ? '' : '<td></td>'}</tr>
-      ${L.map(s => `<tr${IG.pend[s.id] ? ' class="chg"' : ''}><th class="ms">${srvDot(s)}<b data-notr>${esc(s.name)}</b>${isAdmin() && s.owner ? ` <small class="faint" data-notr>${esc(s.owner)}</small>` : ''}</th>${cols.map(g => `<td>${cell(s, g)}</td>`).join('')}${more ? '' : `<td class="mrestc">${rest(s)}</td>`}</tr>`).join('')}</tbody></table></div>
+    const gc = (g) => g0.has(g) ? ' class="g0"' : '';
+    const ghead = more && shown.length > 1 ? `<tr class="mgh"><th class="ms"></th>${shown.map(([c, k], n) => `<th colspan="${k.length}"${n ? ' class="g0"' : ''}><span data-notr>${esc(catName(c))}</span></th>`).join('')}</tr>` : '';
+    box.innerHTML = `<div class="card pad mat">${head}<div class="mscroll"><table class="mtab"><thead>${ghead}<tr><th class="ms">Server</th>${cols.map(g => `<th${gc(g)} title="${esc(IGSV[g])}"><span class="msv">${svIco(g)}<span>${esc(svName(g))}</span></span></th>`).join('')}${more ? '' : `<th title="${esc(IGWIDE.map(g => IGSV[g]).join(' · '))}">Others</th>`}</tr></thead><tbody>
+      <tr class="mallr"><th class="ms">All servers →</th>${cols.map(g => `<td${gc(g)}>${allSel(g)}</td>`).join('')}${more ? '' : '<td></td>'}</tr>
+      ${L.map(s => `<tr${IG.pend[s.id] ? ' class="chg"' : ''}><th class="ms">${srvDot(s)}<b data-notr>${esc(s.name)}</b>${isAdmin() && s.owner ? ` <small class="faint" data-notr>${esc(s.owner)}</small>` : ''}</th>${cols.map(g => `<td${gc(g)}>${cell(s, g)}</td>`).join('')}${more ? '' : `<td class="mrestc">${rest(s)}</td>`}</tr>`).join('')}</tbody></table></div>
       ${offTxt}${bar}</div>`;
   }
-  const redraw = () => { const y = scrollY; igMatrix(box); scrollTo(0, y); };
+  // a redraw keeps the page's scroll and the table's own sideways scroll
+  const redraw = () => { const y = scrollY, sx = ($('.mscroll', box) || {}).scrollLeft || 0; igMatrix(box); scrollTo(0, y); const m = $('.mscroll', box); if (m) m.scrollLeft = sx; };
   $$('select[data-s]', box).forEach(x => x.onchange = () => { const s = L.find(s => s.id === x.dataset.s); igPendSet(s, x.dataset.g, x.value); redraw(); });
   $$('select[data-all]', box).forEach(x => x.onchange = () => {
     const g = x.dataset.all, v = x.value; IG.allSel[g] = v;
@@ -5506,6 +5523,7 @@ function igMatrix(box) {
     redraw();
   });
   $$('[data-igmore]', box).forEach(b => b.onclick = () => { remember('tp-igmore', more ? '' : '1'); redraw(); });
+  $$('[data-iggrp]', box).forEach(b => b.onclick = () => { remember('tp-iggrp', b.dataset.iggrp); redraw(); const m = $('.mscroll', box); if (m) m.scrollLeft = 0; });
   $$('[data-igreset]', box).forEach(b => b.onclick = () => { IG.pend = {}; IG.allSel = {}; redraw(); });
   $$('[data-igrev]', box).forEach(b => b.onclick = () => igMatReview(L, box));
   $$('[data-igrlast]', box).forEach(b => b.onclick = () => igResults(R.job, 'Route changes', { stored: R }));
