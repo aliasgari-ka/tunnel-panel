@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 	"sync"
@@ -170,8 +171,8 @@ func (a *App) autoBenchRound() {
 		return
 	}
 	for _, r := range a.dueRoutes(every) {
-		if a.jobs.running("bench") != "" {
-			return // a benchmark (or failback check) is using the slot: next round
+		if a.jobs.slotHolder(benchSlots(r.iran, r.foreign)) != "" {
+			continue // a benchmark (or failback check) is on one of its servers: next round
 		}
 		if !a.serverReachable(r.iran) || (r.foreign != "" && !a.serverReachable(r.foreign)) {
 			// a server is down: nothing useful to measure now (said on the page: the route
@@ -190,6 +191,11 @@ func (a *App) autoBenchRound() {
 		}
 		j, err := a.Bench(BenchRequest{IranID: r.iran, ForeignID: r.foreign, Family: r.family, Running: !r.full, Seconds: 3, MaxMB: autoBenchMB, Auto: true})
 		if err != nil {
+			if errors.Is(err, errBenchBusy) { // taken in between: due again next round
+				autoBenchTried.Lock()
+				delete(autoBenchTried.at, r)
+				autoBenchTried.Unlock()
+			}
 			continue
 		}
 		for j.snapshot().Status == "running" {

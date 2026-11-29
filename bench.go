@@ -61,6 +61,7 @@ type benchActive struct {
 	Job     string       `json:"job"`
 	Req     BenchRequest `json:"req"`
 	Running bool         `json:"running"`
+	started int64
 }
 
 func benchKey(iran, foreign, family string) string { return iran + "|" + foreign + "|" + family }
@@ -174,20 +175,97 @@ func (a *App) setBench(iran, foreign, family string, rs []BenchResult) {
 	a.benchRes[benchKey(iran, foreign, family)] = rs
 }
 
-// activeBench returns the running (or most recent) benchmark, or nil.
-func (a *App) activeBench() *benchActive {
+// activeBenches: the running benchmarks, newest first, then the most recent finished one
+// (so the page can still show how it ended).
+func (a *App) activeBenches() []benchActive {
 	a.benchMu.Lock()
 	defer a.benchMu.Unlock()
-	if a.benchRun == nil {
-		return nil
+	var run, done []benchActive
+	for id, b := range a.benchRuns {
+		j := a.jobs.get(id)
+		if j == nil {
+			delete(a.benchRuns, id)
+			continue
+		}
+		cp := *b
+		cp.Running = j.snapshot().Status == "running"
+		if cp.Running {
+			run = append(run, cp)
+		} else {
+			done = append(done, cp)
+		}
 	}
-	j := a.jobs.get(a.benchRun.Job)
-	if j == nil {
-		return nil
+	newest := func(xs []benchActive) {
+		sort.Slice(xs, func(i, k int) bool { return xs[i].started > xs[k].started })
 	}
-	cp := *a.benchRun
-	cp.Running = j.snapshot().Status == "running"
-	return &cp
+	newest(run)
+	newest(done)
+	if len(done) > 0 {
+		run = append(run, done[0])
+	}
+	return run
+}
+
+// benchOfJob: the benchmark a job runs (nil = not a benchmark the page shows).
+func (a *App) benchOfJob(id string) *benchActive {
+	a.benchMu.Lock()
+	defer a.benchMu.Unlock()
+	if b := a.benchRuns[id]; b != nil {
+		cp := *b
+		return &cp
+	}
+	return nil
+}
+
+// benchSlots: what a benchmark (or a fail-back check) holds — each of its two servers, ""
+// being the panel host. Two runs on routes with no server in common run at the same time;
+// a run that shares a server with a running one waits: both would build their throwaway
+// tunnel in that server's one benchmark slot (tunnel index 250, its ports and units), and
+// even with a slot each they would split that server's link and skew each other's numbers.
+func benchSlots(iran, foreign string) []string {
+	if foreign == "" {
+		foreign = "panel host"
+	}
+	return []string{"bench@" + iran, "bench@" + foreign}
+}
+
+// benchBusyError: the route's servers are in another benchmark; errors.Is(err, errBenchBusy).
+type benchBusyError struct{ msg string }
+
+func (e benchBusyError) Error() string        { return e.msg }
+func (e benchBusyError) Is(target error) bool { return target == errBenchBusy }
+
+// benchBusy says which run holds the route's servers.
+func (a *App) benchBusy(req BenchRequest, holder string) error {
+	o := a.benchOfJob(holder)
+	if o == nil {
+		return benchBusyError{"a server of this route is in a fail-back check of a tunnel — wait for it to finish"}
+	}
+	fam := func(f string) string {
+		if f == "v6" {
+			return "v6"
+		}
+		return "v4"
+	}
+	if o.Req.IranID == req.IranID && o.Req.ForeignID == req.ForeignID {
+		if fam(o.Req.Family) == fam(req.Family) {
+			return benchBusyError{"this route is already being measured — wait for it to finish"}
+		}
+		return benchBusyError{fmt.Sprintf("this route is being measured over %s — wait for it to finish", famName(fam(o.Req.Family)))}
+	}
+	shared := serverName(a, req.IranID)
+	if o.Req.IranID != req.IranID {
+		shared = "this panel host"
+		if req.ForeignID != "" {
+			shared = serverName(a, req.ForeignID)
+		}
+	}
+	other := "this panel host"
+	if o.Req.ForeignID != "" {
+		other = serverName(a, o.Req.ForeignID)
+	}
+	return benchBusyError{fmt.Sprintf("%s is in another benchmark (%s → %s) — wait for it to finish: two benchmarks over one server's link would skew each other's numbers",
+		shared, serverName(a, o.Req.IranID), other)}
 }
 
 // runningToMeasure picks what a Running benchmark measures: the route's running methods,
@@ -253,7 +331,8 @@ func (a *App) Bench(req BenchRequest) (*Job, error) {
 	return j, err
 }
 
-// errBenchBusy: another benchmark holds the slot (not a failure of this route).
+// errBenchBusy: another benchmark holds a server of the route (not a failure of this route);
+// the error returned is a benchBusyError that names it.
 var errBenchBusy = errors.New("a benchmark is already running — wait for it to finish")
 
 func (a *App) bench(srv *Server, req BenchRequest) (*Job, error) {
@@ -294,13 +373,21 @@ func (a *App) bench(srv *Server, req BenchRequest) (*Job, error) {
 	if len(cands) == 0 {
 		return nil, fmt.Errorf("no methods match")
 	}
-	// one benchmark at a time: they all use the same throwaway tunnel slot
-	j, err := a.jobs.start("bench", "bench")
-	if err != nil {
-		return nil, errBenchBusy
+	// one benchmark per server at a time (benchSlots): routes with no server in common run together
+	j, holder := a.jobs.startSlots("bench", "bench", benchSlots(req.IranID, req.ForeignID))
+	if j == nil {
+		return nil, a.benchBusy(req, holder)
 	}
 	a.benchMu.Lock()
-	a.benchRun = &benchActive{Job: j.ID, Req: req}
+	if a.benchRuns == nil {
+		a.benchRuns = map[string]*benchActive{}
+	}
+	for id := range a.benchRuns { // the finished ones are kept only until the next start
+		if jj := a.jobs.get(id); jj == nil || jj.snapshot().Status != "running" {
+			delete(a.benchRuns, id)
+		}
+	}
+	a.benchRuns[j.ID] = &benchActive{Job: j.ID, Req: req, started: time.Now().UnixNano()}
 	a.benchMu.Unlock()
 	go func() {
 		defer a.jobs.done(j)

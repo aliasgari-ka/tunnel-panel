@@ -42,8 +42,8 @@ func TestBenchFailureIsKeptUntilARunRecords(t *testing.T) {
 	if len(fl) != 1 || fl[0].IranID != "s2" || fl[0].ForeignID != "s3" || fl[0].Family != "v4" || !strings.Contains(fl[0].Error, "no methods") || fl[0].At == 0 {
 		t.Fatalf("fails: %+v", fl)
 	}
-	// the slot being busy is not a failure of the route
-	j, _ := e.a.jobs.start("bench", "bench")
+	// the route's servers being busy is not a failure of the route
+	j, _ := e.a.jobs.startSlots("bench", "bench", benchSlots("s1", "s3"))
 	if _, err := e.a.Bench(BenchRequest{IranID: "s1", ForeignID: "s3", Family: "v6"}); err == nil {
 		t.Fatal("busy: no error")
 	}

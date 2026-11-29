@@ -1918,15 +1918,23 @@ func (s *Server2) benchHistory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
-// benchActive returns the running or last benchmark ({} when none), so the page can re-attach.
+// benchActive returns the running benchmarks and the last finished one this account may see,
+// so the page can re-attach: "runs" all of them (one per route; routes with no server in
+// common run at the same time), and the newest one's job/req/running at the top as before
+// ({} when none).
 func (s *Server2) benchActive(w http.ResponseWriter, r *http.Request) {
-	if b := s.app.activeBench(); b != nil {
-		if user, admin := s.who(r); admin || s.pairVisible(user, admin, b.Req.IranID, b.Req.ForeignID) {
-			writeJSON(w, b)
-			return
+	user, admin := s.who(r)
+	runs := []benchActive{}
+	for _, b := range s.app.activeBenches() {
+		if admin || s.pairVisible(user, admin, b.Req.IranID, b.Req.ForeignID) {
+			runs = append(runs, b)
 		}
 	}
-	writeJSON(w, map[string]string{})
+	if len(runs) == 0 {
+		writeJSON(w, map[string]string{})
+		return
+	}
+	writeJSON(w, map[string]any{"job": runs[0].Job, "req": runs[0].Req, "running": runs[0].Running, "runs": runs})
 }
 
 // serverPrepare pre-installs every method's binaries/packages on a server ("" = this panel host).

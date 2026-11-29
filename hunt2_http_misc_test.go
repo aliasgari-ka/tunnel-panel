@@ -157,7 +157,7 @@ func TestHunt2BenchActiveJobReadable(t *testing.T) {
 		s.Users = append(s.Users, User{Username: "zed", Hash: s.Users[0].Hash, Role: roleUser})
 	})
 	j, _ := e.a.jobs.start("bench", "bench")
-	e.a.benchRun = &benchActive{Job: j.ID, Req: BenchRequest{IranID: "s2", ForeignID: "s3", Family: "v4"}}
+	e.a.benchRuns = map[string]*benchActive{j.ID: {Job: j.ID, Req: BenchRequest{IranID: "s2", ForeignID: "s3", Family: "v4"}}}
 	ali, zed := e.cookie("ali"), e.cookie("zed")
 	w := e.call(ali, e.s.benchActive, "GET", "/api/bench/active", "")
 	if !strings.Contains(w.Body.String(), j.ID) {

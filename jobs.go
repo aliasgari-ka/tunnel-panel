@@ -26,6 +26,9 @@ type Job struct {
 	// tornDown: an apply got as far as taking the previous method down (ApplyRoute then
 	// brings that one back if the new one fails)
 	tornDown atomic.Bool
+	// slots: the busy keys it holds besides its tunnel (a benchmark: one per server, see
+	// startSlots), released with it
+	slots []string
 }
 
 // context returns the job's context; Jobs.cancel ends it, which kills whatever
@@ -110,10 +113,16 @@ func (js *Jobs) start(tunnel, kind string) (*Job, error) {
 		}
 	}
 	j := &Job{ID: newID(), Tunnel: tunnel, Kind: kind, Status: "running", Started: time.Now().Unix()}
-	js.m[j.ID] = j
 	if tunnel != "" {
 		js.busy[tunnel] = j.ID
 	}
+	js.addLocked(j)
+	return j, nil
+}
+
+// addLocked keeps a new job, forgetting the oldest finished one past 80 (js.mu held).
+func (js *Jobs) addLocked(j *Job) {
+	js.m[j.ID] = j
 	if len(js.m) > 80 {
 		var oldest string
 		var ot int64 = 1 << 62
@@ -124,7 +133,38 @@ func (js *Jobs) start(tunnel, kind string) (*Job, error) {
 		}
 		delete(js.m, oldest)
 	}
-	return j, nil
+}
+
+// startSlots registers a job that holds every one of slots (none may be taken), under the
+// tunnel name tunnel (not itself held: two benchmarks on different servers both run as
+// "bench"). When a slot is taken it returns the job holding it instead.
+func (js *Jobs) startSlots(tunnel, kind string, slots []string) (*Job, string) {
+	js.mu.Lock()
+	defer js.mu.Unlock()
+	for _, k := range slots {
+		if id, ok := js.busy[k]; ok {
+			return nil, id
+		}
+	}
+	j := &Job{ID: newID(), Tunnel: tunnel, Kind: kind, Status: "running", Started: time.Now().Unix(),
+		slots: append([]string(nil), slots...)}
+	for _, k := range slots {
+		js.busy[k] = j.ID
+	}
+	js.addLocked(j)
+	return j, ""
+}
+
+// slotHolder: the running job holding any of slots ("" = all free).
+func (js *Jobs) slotHolder(slots []string) string {
+	js.mu.Lock()
+	defer js.mu.Unlock()
+	for _, k := range slots {
+		if id, ok := js.busy[k]; ok {
+			return id
+		}
+	}
+	return ""
 }
 
 // cancel aborts a running job; the tunnel is released at once so Stop/Apply can run.
@@ -174,6 +214,11 @@ func (js *Jobs) done(j *Job) {
 	if js.busy[j.Tunnel] == j.ID {
 		delete(js.busy, j.Tunnel)
 	}
+	for _, k := range j.slots {
+		if js.busy[k] == j.ID {
+			delete(js.busy, k)
+		}
+	}
 }
 
 // App ties the store, jobs and host execution together.
@@ -188,9 +233,9 @@ type App struct {
 	bot      *Bot
 	userBots map[string]*Bot // username -> that account's own bot
 
-	benchMu  sync.Mutex
-	benchRes map[string][]BenchResult // "iran|foreign|family" -> results
-	benchRun *benchActive             // the running benchmark (nil when idle)
+	benchMu   sync.Mutex
+	benchRes  map[string][]BenchResult // "iran|foreign|family" -> results
+	benchRuns map[string]*benchActive  // job id -> a running (or just finished) benchmark
 	// benchFails: per route, the last attempt that measured nothing (bench.go)
 	benchFails map[string]BenchFail
 
