@@ -524,6 +524,9 @@ func igExMarkV(id, svc string, r *igExRead, v, why string) (int, string, string)
 		l.Unk = 0
 	}
 	l.OK, l.Why, l.At = v, why, time.Now()
+	if r != nil && r.Route != "" {
+		igSeenPut(id, svc, igSeenKey(r.Route, r.Exit), v, igExWhere(svc, r), why, l.At) // the exit switch's memory (igexitpick.go)
+	}
 	switch v {
 	case "ok":
 		l.Bad = 0
@@ -627,6 +630,13 @@ func (a *App) igExCheck(ctx context.Context, srv *Server) bool {
 		route := inf[strings.ToLower(k)]
 		rec := recs[k]
 		if !igExIsAuto(rec) {
+			// pinned to one WARP: the agent's own moves (a fresh IP, its guard) are taken back
+			if k == "GOOGLE" && rec != nil && !rec.Off && igPinWarpOK(k, rec.Pin, rec.PinW) && igIsWarp(route) && read[k] != nil && read[k].Exit != "" &&
+				a.igPinWarpKeep(ctx, srv, k, rec.PinW, read[k].Exit) {
+				if m := a.igExRun(ctx, srv, []string{k}, gemRelayPort); m != nil && m[k] != nil {
+					read[k] = m[k]
+				}
+			}
 			if k == "GOOGLE" {
 				a.igExPlace(ctx, srv, read[k], false) // a pinned exit is never moved, but the card says the truth
 			}

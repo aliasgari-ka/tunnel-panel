@@ -171,6 +171,7 @@ func (a *App) routes() http.Handler {
 	g("/api/igproxy/runs", "self", s.igRunsGet)
 	g("/api/igproxy/auto", "self", s.igAutoSet)
 	g("/api/igproxy/auto/log", "self", s.igAutoLogGet)
+	g("/api/igproxy/exit/test", "self", s.igExitTestAPI)
 	g("/api/igproxy/svc", "self", s.igSvcSet)
 	g("/api/igproxy/sites", "self", s.igSitesGet)
 	g("/api/igproxy/sites/find", "self", s.igSitesFind)

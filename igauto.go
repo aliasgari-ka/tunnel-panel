@@ -57,6 +57,9 @@ type IgAutoSvc struct {
 	Back  int64  `json:"back,omitempty"`  // when it last went back to Want (igexit.go: older tries are forgotten after 6 h)
 	Flaps int    `json:"flaps,omitempty"` // Want failed again soon after a move back (igexit.go adopts the fallback after igExFlapMax)
 	Via   string `json:"via,omitempty"`   // Instagram: its WARPs enter Cloudflare through this server (igwarpvia.go)
+	// PinW: with Pin on a WARP route, the WARP number the person picked (0 = the agent picks);
+	// the panel puts the service back on it when the agent moved it (igexitpick.go)
+	PinW int `json:"pinw,omitempty"`
 }
 
 // IgAutoEvent is one line of the short history.
@@ -406,6 +409,15 @@ func (a *App) igAutoCheck(ctx context.Context, srv *Server) bool {
 	if st.Off {
 		return false
 	}
+	act := ""
+	if inf["mode"] != "BALANCE" {
+		act = inf["active"]
+	}
+	igSeenIG(srv.ID, p, route, act, time.Now())
+	// pinned to one WARP (FAILOVER: one WARP carries Instagram): the agent's own choice is taken back
+	if st.Pin != "" && st.Pin == route && igPinWarpOK("IG", route, st.PinW) && inf["mode"] != "BALANCE" && act != "" && a.igPinWarpKeep(ctx, srv, "IG", st.PinW, act) {
+		return true // read again soon, on the pinned WARP
+	}
 	good := p.Live != "" && !igNoMusic(p.Live)
 
 	// a route nobody here chose: a person (another page, by hand) or the agent's own fallback
@@ -416,6 +428,9 @@ func (a *App) igAutoCheck(ctx context.Context, srv *Server) bool {
 		} else {
 			a.igAutoPut(srv.ID, "IG", func(s *IgAutoSvc) {
 				if s.Pin != "" {
+					if s.Pin != route {
+						s.PinW = 0
+					}
 					s.Pin = route
 				}
 				s.Want, s.Cur, s.Why, s.Tries, s.Next = route, "", "", 0, 0
@@ -774,6 +789,9 @@ type igAutoView struct {
 	Warp   *WarpPool            `json:"warp,omitempty"` // the automatic WARP pool (warppool.go)
 	Svc    map[string]igSvcView `json:"svc,omitempty"`  // every service: Auto / pinned, its last check (igsvc.go)
 	Ex     map[string]igExView  `json:"ex,omitempty"`   // Google / YouTube Music: the auto-picked exit (igexit.go)
+	PinW   map[string]int       `json:"pinw,omitempty"` // a pinned WARP number per service (igexitpick.go)
+	// Seen: each exit's last reading per service (the exit switch: igexitpick.go)
+	Seen map[string]map[string]igSeen `json:"seen,omitempty"`
 }
 
 func (a *App) igAutoViewOf(id string) *igAutoView {
@@ -783,6 +801,14 @@ func (a *App) igAutoViewOf(id string) *igAutoView {
 			if s := m["IG"]; s != nil {
 				c := *s
 				v.IG = &c
+			}
+			for _, k := range []string{"IG", "GOOGLE"} {
+				if s := m[k]; s != nil && s.Pin != "" && s.PinW > 0 {
+					if v.PinW == nil {
+						v.PinW = map[string]int{}
+					}
+					v.PinW[k] = s.PinW
+				}
 			}
 			for _, k := range []string{"GOOGLE", "YTM"} {
 				if s := m[k]; s != nil && s.Pin != "" {
@@ -805,6 +831,7 @@ func (a *App) igAutoViewOf(id string) *igAutoView {
 	})
 	v.Svc = a.igSvcViewOf(id)
 	v.Ex = a.igExViewOf(id, a.igSvcRecs(id))
+	v.Seen = igSeenOf(id)
 	igAutoMem.Lock()
 	if l := igAutoMem.live[id]; l != nil && l.CC != "" {
 		v.Live, v.LiveAt = l.CC, l.At.Unix()
@@ -821,12 +848,18 @@ var igAutoVia = regexp.MustCompile(`^(proxy|proxy[0-9]{1,2}|warp|warp6|ipv6|dire
 // (it still fails over while the pinned one is broken, and comes back); off = no automatic moves.
 func (s *Server2) igAutoSet(w http.ResponseWriter, r *http.Request) {
 	user, admin := s.who(r)
-	var in struct{ ID, Svc, Mode, Via string }
+	var in struct {
+		ID, Svc, Mode, Via string
+		Warp               int // pin: also this WARP number (Instagram, Google on a WARP route)
+	}
 	if err := readJSON(r, &in); err != nil {
 		httpErr(w, 400, err.Error())
 		return
 	}
 	x, err := s.igServer(user, admin, in.ID)
+	if err == nil && in.Warp != 0 && (in.Mode != "pin" || !igPinWarpOK(in.Svc, in.Via, in.Warp)) {
+		err = errors.New("a WARP number is pinned only with Instagram or Google on a WARP route")
+	}
 	if err == nil && in.Svc == "WARP" {
 		// the WARP pool: auto (the panel sizes it) or by hand
 		if in.Mode != "auto" && in.Mode != "off" {
@@ -872,18 +905,34 @@ func (s *Server2) igAutoSet(w http.ResponseWriter, r *http.Request) {
 		s.app.igForget(x.ID)
 		s.app.wpKick(x.ID)
 	}
+	useErr := ""
+	if in.Warp > 0 {
+		uctx, ucancel := context.WithTimeout(r.Context(), 130*time.Second)
+		useErr = s.app.igPinWarpUse(uctx, x, in.Svc, in.Warp)
+		ucancel()
+		if useErr != "" {
+			in.Warp = 0 // pinned to the route; the agent keeps its own WARP
+		}
+	}
 	s.app.igAutoPut(x.ID, in.Svc, func(a *IgAutoSvc) {
 		switch in.Mode {
 		case "pin":
-			a.Off, a.Pin, a.Want, a.Cur, a.Why, a.Tries, a.Next = false, in.Via, in.Via, "", "", 0, 0
+			a.Off, a.Pin, a.Want, a.Cur, a.Why, a.Tries, a.Next, a.PinW = false, in.Via, in.Via, "", "", 0, 0, in.Warp
 		case "auto":
-			a.Off, a.Pin = false, ""
+			a.Off, a.Pin, a.PinW = false, "", 0
 		case "off":
 			a.Off = true
 		}
 	})
 	word := map[string]string{"auto": "Auto", "off": "automatic repair off", "pin": "pinned to " + igRouteWord(in.Via)}[in.Mode]
+	if in.Warp > 0 {
+		word += fmt.Sprintf(" · WARP %d", in.Warp)
+	}
 	s.app.igAutoLog(x, in.Svc, "info", word+" (by "+orDash(user)+")")
+	if useErr != "" {
+		httpErr(w, 502, "pinned to "+igRouteWord(in.Via)+", but not to that WARP: "+useErr)
+		return
+	}
 	if in.Svc == "IG" && in.Mode != "off" {
 		go func() { // look at once (a pin to a dead exit fails over within minutes)
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
