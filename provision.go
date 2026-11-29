@@ -263,6 +263,7 @@ func (a *App) Prepare(srv *Server) (*Job, error) {
 			}
 		}
 		if srv != nil {
+			a.ensurePanelKey(ctx, srv, h, j) // the panel's own SSH key (admin servers only)
 			_ = a.store.Update(func(st *State) error {
 				if x := a.store.serverLocked(st, srv.ID); x != nil {
 					x.Provisioned = time.Now().Unix()

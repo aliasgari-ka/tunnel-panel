@@ -185,6 +185,7 @@ wait:
 			sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
 			defer cancel()
 			a.autoSetup(sctx, srv, okHost)
+			a.ensurePanelKey(sctx, srv, okHost, nil) // the panel's own SSH key (admin servers only)
 		}()
 		select {
 		case <-done:
