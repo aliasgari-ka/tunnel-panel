@@ -1587,6 +1587,8 @@ window.TP_FA = {
 "Fewer services": "سرویس‌های کمتر",
 "Others": "بقیه",
 "all direct": "همه مستقیم",
+"Auto outbound": "خروجی خودکار",
+"All groups": "همه گروه‌ها",
 "all…": "همه…",
 "to change": "تغییر",
 "left as is": "بدون تغییر",
