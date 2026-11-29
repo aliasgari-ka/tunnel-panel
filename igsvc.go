@@ -665,10 +665,10 @@ func (s *Server2) igSvcSet(w http.ResponseWriter, r *http.Request) {
 		}
 		s.app.igAutoPut(x.ID, k, func(a *IgAutoSvc) {
 			if v == "auto" {
-				a.Off, a.Pin, a.Auto = false, "", true
+				a.Off, a.Pin, a.Auto, a.PinW = false, "", true, 0
 				return
 			}
-			a.Off, a.Auto, a.Pin, a.Want, a.Cur, a.Why, a.Tries, a.Next = false, false, v, v, "", "", 0, 0
+			a.Off, a.Auto, a.Pin, a.Want, a.Cur, a.Why, a.Tries, a.Next, a.PinW = false, false, v, v, "", "", 0, 0, 0
 		})
 	}
 	word := igSvcSetsWord(in.Set)

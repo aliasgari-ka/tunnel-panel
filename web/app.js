@@ -4066,6 +4066,7 @@ function igDetail(w) {
   // the same actions as the ⋯ menu (its confirmations too)
   $$('[data-igdo]', w).forEach(b => b.onclick = () => b.dataset.igdo === 'deploy' ? igAct(igS({ action: 'deploy' }), `Install / update the agent on ${s.name}? A few seconds without routing; settings and WARPs are kept.`) : igAct(igS({ action: b.dataset.igdo })));
   $$('[data-auto]', w).forEach(b => b.onclick = () => igAutoSet(s, ...b.dataset.auto.split('|')));
+  igxWire($('.igls-d', w) || w, s);
   const det = $('.igst-more', w); if (det) { det.open = recall('tp-igdet') === '1'; det.ontoggle = () => remember('tp-igdet', det.open ? '1' : '0'); }
   if (!i.ig && IG.tab !== 'tools') {
     $('#igtab').innerHTML = `<div class="card empty"><div class="big">${i.state === 'OFFLINE' ? '📡' : '📦'}</div><h3>${esc((IGST[i.state] || [i.state])[0])}</h3>
@@ -4158,19 +4159,11 @@ function igStatus(s, i) {
   ].join('');
   return `<div class="card igst ${lvl}"><div class="igst-top"><span class="igst-dot"></span><div class="igst-t"><b data-notr>${esc(head)}</b>
       <small><b data-notr>${conn}</b> connections now${gsum ? ` · <b data-notr>${gsum}</b> to Gemini in 10 min` : ''}</small></div>${igOwner(s)}</div>
-    ${probs}<div class="igls igls-d" data-notr>${['IG', 'GOOGLE', 'YTM'].map(g => igLine(s, g)[1].replace(/(<span class="igl-sub">[\s\S]*)?<\/div>$/, (m) => igAutoMenu(s, g) + m)).join('')}</div>${igAutoHist(s)}
+    ${probs}<div class="igls igls-d" data-notr>${['IG', 'GOOGLE', 'YTM'].map(g => igLine(s, g)[1].replace(/(<span class="igl-sub">[\s\S]*)?<\/div>$/, (m) => igxBtn(g) + m) + (IG.xopen === g ? igxBox(s, g) : '')).join('')}</div>${igAutoHist(s)}
     <details class="igst-more"><summary>Details</summary><div class="igst-det">${det}</div></details></div>`;
 }
-// the small menu of one service: Auto (default) or one exit pinned; Instagram's repair can be turned off
-function igAutoMenu(s, g) {
-  const i = s.info || {}, au = s.auto || {}, a = g === 'IG' ? au.ig || {} : { pin: au.pins && au.pins[g] };
-  const auto = !a.pin && !a.off, cur = i[g.toLowerCase()] || '';
-  const o = ['proxy']; for (let k = 1; k <= (+i.proxies || 0); k++) o.push('proxy' + k); o.push('warp', 'warp6', 'ipv6', 'direct');
-  const items = [{ label: (auto ? '✓ ' : '') + L('Auto (recommended)', 'خودکار (پیشنهادی)'), attr: `data-auto="${g}|auto"` }]
-    .concat(o.map(v => ({ label: (a.pin === v ? '📌 ' : '') + L('Only ', 'فقط ') + esc(igExitWord(v, i)) + (v === cur && !a.pin ? L(' · now', ' · الان') : ''), attr: `data-auto="${g}|pin|${v}"` })));
-  if (g === 'IG') items.push({ label: (a.off ? '✓ ' : '') + L("Don't fix automatically", 'خودکار درست نکن'), attr: 'data-auto="IG|off"' });
-  return `<span class="igl-menu">${moreMenu(items)}</span>`;
-}
+// the button that opens one service's exit switch (igxBox) under its line
+const igxBtn = (g) => `<span class="igl-menu"><button type="button" class="btn sm${IG.xopen === g ? ' on' : ' ghost'}" data-xopen="${g}" aria-expanded="${IG.xopen === g}">${IG.xopen === g ? L('Close', 'بستن') : L('Change exit', 'تغییر خروجی')}</button></span>`;
 async function igAutoSet(s, svc, mode, via) {
   const word = mode === 'pin' ? L(`Send ${svc === 'IG' ? 'Instagram' : svc === 'GOOGLE' ? 'Google' : 'YouTube Music'} only through ${igExitWord(via, s.info)}? If it breaks, the panel uses another exit until it works again.`,
     `${svc === 'IG' ? 'Instagram' : svc === 'GOOGLE' ? 'Google' : 'YouTube Music'} فقط از ${igExitWord(via, s.info)} برود؟ اگر خراب شود پنل تا درست شدنش از خروجی دیگری استفاده می‌کند.`) : '';
@@ -4411,13 +4404,12 @@ const IGTAB = {
       { label: L('Add a WARP by hand…', 'افزودن دستی WARP…'), attr: 'id="igwa"' },
       wp.off ? { label: L('✓ By hand · switch to automatic', '✓ دستی · خودکار کن'), attr: 'data-wpm="auto"' } : { label: L('Manage WARPs by hand…', 'مدیریت دستی WARPها…'), attr: 'data-wpm="off"' },
       { label: L('Google → fresh IP', 'Google → IP تازه'), attr: 'id="igwr"' },
-      gA && { label: L('Country per WARP (Google)', 'کشور هر WARP (Google)'), attr: 'id="igwc"' }];
-    $('#igtab').innerHTML = `<div class="card pad sec igw"><div class="wtop"><div id="igwline">${igWarpLine(IG.cur)}</div><span class="wact">${moreMenu(items)}</span></div>
-     <div class="wsum">${igWarpSvc(i)}</div>
-     <details class="igst-more wdet" id="igwdet"${IG.wdetOpen ? ' open' : ''}><summary><span data-notr>${L('WARP accounts', 'حساب‌های WARP')}</span><span id="igwsum" class="wchips"></span></summary>
+      gA && { label: L('Google pages: country per WARP', 'صفحه‌های Google: کشور هر WARP'), attr: 'id="igwc"' }];
+    $('#igtab').innerHTML = `<div class="card pad sec igw igw2"><div class="wtop"><div id="igwtop">${igWarpTop(IG.cur, IG.wcache && IG.wcache[id])}</div><span class="wact">${moreMenu(items)}</span></div>
+     <div id="igwline">${igWarpLine(IG.cur, IG.wcache && IG.wcache[id])}</div>
      <div id="igwl" class="wlist"></div>
-     <div class="mdesc" data-notr>${L('The panel keeps as many WARP accounts as this server needs: it makes new ones when good ones are missing (a few at a time, so Cloudflare never blocks the server), tests the spares in the background, and removes the extra and broken ones at night. Broken WARPs are repaired and the best one (music OK, fastest) is chosen automatically.',
-       'پنل به اندازهٔ نیاز این سرور حساب WARP نگه می‌دارد: وقتی حساب سالم کم باشد خودش حساب تازه می‌سازد (چندتا چندتا، تا Cloudflare سرور را نبندد)، یدک‌ها را در پس‌زمینه تست می‌کند و اضافه‌ها و خراب‌ها را شب حذف می‌کند. WARP خراب خودکار تعمیر و بهترینش (موزیک سالم، سریع‌تر) انتخاب می‌شود.')}</div></details></div>`;
+     <details class="igst-more wdet" id="igwdet"${IG.wdetOpen ? ' open' : ''}><summary data-notr>${L('Details', 'جزئیات')}</summary><div id="igwmore" class="wmore" data-notr></div></details></div>`;
+    igxWire($('#igwtop'), IG.cur);
     $('#igwdet').ontoggle = () => { IG.wdetOpen = $('#igwdet').open; };
     $('#igwa').onclick = () => igAct(igS({ action: 'warp_add' }), L('Make a new WARP account on ' + IG.cur.name + ' by hand? The panel then leaves the number of WARPs here alone for a day.', 'یک حساب WARP تازه دستی روی ' + IG.cur.name + ' ساخته شود؟ پنل تا یک روز تعداد WARPهای این سرور را دست نمی‌زند.'), { title: L('New WARP account', 'حساب WARP تازه') });
     $('#igwr').onclick = () => igAct(igS({ action: 'google_rotate' }));
@@ -4878,42 +4870,49 @@ function igOptDraw() {
     } catch (e) { toast(e.message); }
   });
 }
-// ---- WARP tab: one row per WARP account (/igproxy/warps: the agent's state + one Cloudflare trace each)
+// ---- WARP tab: what each WARP account is good for, in a few words (/igproxy/warps: the agent's
+// state + one Cloudflare trace each; the Gemini readings come from the exit switch's memory,
+// s.auto.seen, igexitpick.go). Raw addresses and the pool's sentences sit under Details.
 const igAgo = (s) => s < 0 ? '' : s < 90 ? 'just now' : s < 3600 ? Math.round(s / 60) + ' min ago' : s < 86400 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago';
 const igGw = (i) => (i.gw || '').split(',').filter(x => /^\d+$/.test(x)).map(Number);
-// the automatic WARP pool in one line (warppool.go): "WARP: auto · 2 of 2 working · Instagram sees DE"
+// the automatic WARP pool in one line (warppool.go): "Accounts: automatic · 5 of 5 working"
 function igWarpLine(s, d) {
   const i = s.info || {}, p = (s.auto && s.auto.warp) || {}, now = Date.now() / 1000, fa = window.tpLang === 'fa';
   const N = (n) => fa ? faNum(n) : String(n), dur = (x) => x < 5400 ? L(Math.max(1, Math.round(x / 60)) + ' min', faNum(Math.max(1, Math.round(x / 60))) + ' دقیقه') : L(Math.round(x / 3600) + ' h', faNum(Math.round(x / 3600)) + ' ساعت');
   const ws = d ? d.warps : null, have = ws ? ws.length : (+i.warps || 0), work = ws ? ws.filter(w => w.state === 'ok').length : null;
-  const igOn = /^warp/.test(i.ig || ''), cc = igOn && i.igcc && i.igcc !== '-' ? i.igcc : '', gcc = /^warp/.test(i.google || '') && i.gcc && !['-', 'PROXY', '?'].includes(i.gcc) ? i.gcc : '';
-  const auto = L('auto', 'خودکار');
+  const acc = L('WARP accounts', 'حساب‌های WARP'), auto = L('automatic', 'خودکار');
   let lvl = 'on', head, sub = [];
   if (p.off) {
-    lvl = 'acc'; head = `WARP: ${L('by hand', 'دستی')} · ${L(N(have) + ' accounts', N(have) + ' حساب')}${work !== null ? ` · ${L(N(work) + ' working', N(work) + ' فعال')}` : ''}`;
+    lvl = 'acc'; head = `${acc}: ${L('by hand', 'دستی')} · ${L(N(have) + ' accounts', N(have) + ' حساب')}${work !== null ? ` · ${L(N(work) + ' working', N(work) + ' فعال')}` : ''}`;
     sub.push(L('The panel does not add or remove WARPs here. ⋯ → switch to automatic.', 'پنل اینجا WARP اضافه یا حذف نمی‌کند. ⋯ ← خودکار کن.'));
   } else if (!p.at) {
-    lvl = 'acc'; head = `WARP: ${auto} · ${L('checking…', 'در حال بررسی…')}`;
+    lvl = 'acc'; head = `${acc}: ${auto} · ${L('checking…', 'در حال بررسی…')}`;
     sub.push(L('The panel looks at this server within 15 minutes.', 'پنل تا ۱۵ دقیقه این سرور را بررسی می‌کند.'));
   } else if (!p.used) {
-    lvl = have ? 'acc' : 'on'; head = `WARP: ${auto} · ${L('not in use', 'استفاده نمی‌شود')}`;
+    lvl = have ? 'acc' : 'on'; head = `${acc}: ${auto} · ${L('not in use', 'استفاده نمی‌شود')}`;
     sub.push(have ? L(`No service goes through WARP: the ${N(have)} accounts are removed tonight.`, `هیچ سرویسی از WARP نمی‌رود: ${N(have)} حساب امشب حذف می‌شود.`) : L('No service goes through WARP, so no account is needed. One is made when a service moves to WARP.', 'هیچ سرویسی از WARP نمی‌رود، پس حسابی لازم نیست. وقتی سرویسی به WARP برود ساخته می‌شود.'));
   } else if (p.noExit) {
-    lvl = 'warn'; head = `WARP: ${auto} · ${L('no music country here', 'کشور با موزیک ندارد')} (${p.noExit})`;
+    lvl = 'warn'; head = `${acc}: ${auto} · ${L('no music country here', 'کشور با موزیک ندارد')} (${p.noExit})`;
     sub.push(L(`Every new WARP of this server reads ${p.noExit}, so no more are made for now and Instagram goes through ${igExitWord(i.ig, i)}. WARP is tried again in ${dur(p.wait || 0)}.`,
-      `هر WARP تازهٔ این سرور ${p.noExit} خوانده می‌شود، پس فعلاً ساخته نمی‌شود و Instagram از ${igExitWord(i.ig, i)} می‌رود. ${dur(p.wait || 0)} دیگر دوباره WARP امتحان می‌شود.`));
+      `هر WARP تازهٔ این سرور ${p.noExit} خوانده می‌شود، پس فعلاً ساخته نمی‌شود و اینستاگرام از ${igExitWord(i.ig, i)} می‌رود. ${dur(p.wait || 0)} دیگر دوباره WARP امتحان می‌شود.`));
   } else {
     const g = Math.min(p.good, p.need);
     lvl = p.good >= p.need ? 'on' : 'warn';
-    head = `WARP: ${auto} · ${L(`${N(g)} of ${N(p.need)} working`, `${N(g)} از ${N(p.need)} فعال`)}${cc ? ` · ${L('Instagram sees', 'Instagram می‌بیند')} ${cc}` : ''}${gcc ? ` · ${L('Google sees', 'Google می‌بیند')} ${gcc}` : ''}`;
-    const parts = [p.carry ? L(`${N(p.carry)} for ${igOn ? 'Instagram' : 'the services on WARP'}`, `${N(p.carry)} برای ${igOn ? 'Instagram' : 'سرویس‌های روی WARP'}`) : '', p.spare ? L(`${N(p.spare)} spare`, `${N(p.spare)} یدک`) : '', p.g ? L(`${N(p.g)} Google's own`, `${N(p.g)} مخصوص Google`) : ''].filter(Boolean);
-    sub.push(L('Needed: ', 'لازم: ') + parts.join(' + '));
+    head = `${acc}: ${auto} · ${L(`${N(g)} of ${N(p.need)} working`, `${N(g)} از ${N(p.need)} فعال`)}`;
     if (p.short) sub.push(p.wait > 0 ? L(`Making new accounts — next try in ${dur(p.wait)}.`, `در حال ساخت حساب تازه — تلاش بعدی ${dur(p.wait)} دیگر.`) : L('Making new accounts now.', 'در حال ساخت حساب تازه.'));
     if (p.untest) sub.push(L(`Testing ${N(p.untest)} spare${p.untest === 1 ? '' : 's'}.`, `در حال تست ${N(p.untest)} یدک.`));
   }
   if (!p.off && p.at && p.hold > now) sub.push(L('Changed by hand — the panel leaves the count alone until ', 'دستی تغییر کرد — پنل تا این زمان تعداد را دست نمی‌زند: ') + new Date(p.hold * 1000).toLocaleString(fa ? 'fa-IR' : undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }));
   else if (!p.off && p.at && p.used && (p.extra || 0) + (p.bad || 0) > 0) sub.push(L(`${N(p.extra + p.bad)} not needed — removed in the quiet hours (03–07 Tehran time; the router restarts for a few seconds).`, `${N(p.extra + p.bad)} لازم نیست — در ساعت خلوت حذف می‌شود (۳ تا ۷ صبح به وقت تهران؛ روتر چند ثانیه ری‌استارت می‌شود).`));
   return `<div class="igst wline ${lvl}" data-notr><div class="igst-top"><span class="igst-dot"></span><div class="igst-t"><b data-notr>${esc(head)}</b>${sub.map(x => `<small>${esc(x)}</small>`).join('')}</div></div></div>`;
+}
+// what the pool keeps, for Details: "1 for Instagram + 1 spare + 3 for Gemini only"
+function igWarpNeedText(s) {
+  const p = (s.auto && s.auto.warp) || {}, i = s.info || {}, N = (n) => window.tpLang === 'fa' ? faNum(n) : String(n);
+  if (!p.at || !p.used || p.off || p.noExit) return '';
+  const igOn = /^warp/.test(i.ig || '');
+  const parts = [p.carry ? L(`${N(p.carry)} for ${igOn ? 'Instagram' : 'the services on WARP'}`, `${N(p.carry)} برای ${igOn ? 'اینستاگرام' : 'سرویس‌های روی WARP'}`) : '', p.spare ? L(`${N(p.spare)} spare`, `${N(p.spare)} یدک`) : '', p.g ? L(`${N(p.g)} for Gemini only`, `${N(p.g)} فقط برای جمینای`) : ''].filter(Boolean);
+  return parts.length ? L('The panel keeps: ', 'پنل نگه می‌دارد: ') + parts.join(' + ') : '';
 }
 async function igWarpMode(s, mode) {
   if (mode === 'off' && !confirm(L('Manage the WARPs of ' + s.name + ' by hand? The panel then never adds or removes a WARP here.', 'WARPهای ' + s.name + ' دستی مدیریت شود؟ پنل دیگر اینجا WARP اضافه یا حذف نمی‌کند.'))) return;
@@ -4923,62 +4922,249 @@ async function igWarpMode(s, mode) {
     if (IG.cur && IG.cur.id === s.id && IG.tab === 'warp') IGTAB.warp();
   } catch (e) { toast(e.message); }
 }
-// how Instagram and Google leave now, in words
-function igWarpSvc(i, d) {
-  const bal = i.mode === 'BALANCE', igw = /^warp/.test(i.ig || ''), gw = /^warp/.test(i.google || '');
-  const pool = d ? d.warps.filter(w => w.state === 'ok' && !igGw(i).includes(w.n)).length : +(i.pool || '').split('/')[0] || 0;
-  const kind = i.ig === 'warp6' ? 'WARP IPv6' : 'WARP';
-  const ig = !igw ? 'not on WARP' : bal ? `${kind} · ${pool} WARP${pool === 1 ? '' : 's'} share it` : `${kind} ${+i.active ? +i.active : '—'}`;
-  const g = !gw ? 'not on WARP' : i.gcc === 'PROXY' ? 'proxy for now' : +i.gact ? `WARP ${+i.gact}` : 'with Instagram';
-  const cell = (k, v, sub, cls) => `<div class="svc"><small>${k}</small><b class="${cls || ''}">${esc(v)}</b>${sub ? `<span class="note">${sub}</span>` : ''}</div>`;
-  return `<div class="svcs">${cell('Instagram', ig, igw ? (i.igcc && i.igcc !== '-' ? `Instagram sees <b class="mono">${esc(i.igcc)}</b>` : '') : `goes ${esc(igViaW(i.ig, i))} → Routes tab`, igw ? 'v-warp' : 'v-direct')}
-    ${cell('Google / Gemini', g, gw ? (i.gcc === 'PROXY' ? 'no WARP in an allowed country' : i.gcc && i.gcc !== '-' ? `Google sees <b class="mono">${esc(i.gcc)}</b>` : '') : `goes ${esc(igViaW(i.google, i))} → Routes tab`, gw && i.gcc !== 'PROXY' ? 'v-warp' : i.gcc === 'PROXY' ? 'v-proxy' : 'v-direct')}
-    </div>`;
+
+// ---- one exit switch per service (Instagram, Gemini, YouTube Music): every exit with its last
+// reading on the users' route; a click pins it (POST /igproxy/auto: the history has it and the
+// panel leaves it) and tests it at once (POST /igproxy/exit/test). Gemini never gets a plain ✓:
+// the test opens it without an account (the test account never leaves its own IP).
+const IGX_NAME = { IG: ['Instagram', 'اینستاگرام'], GOOGLE: ['Gemini', 'جمینای'], YTM: ['YouTube Music', 'یوتیوب موزیک'] };
+const igxName = (g) => L(...IGX_NAME[g]);
+const IGX_OLD = 6 * 3600; // a reading older than this is "old", never a problem by itself
+const igxAge = (at) => at ? Math.max(0, Math.round(Date.now() / 1000 - at)) : -1;
+function igxAgo(s) {
+  if (s < 0) return '';
+  if (s < 90) return L('just now', 'همین الان');
+  const [n, en, fa] = s < 3600 ? [Math.round(s / 60), 'min', 'دقیقه'] : s < 86400 ? [Math.round(s / 3600), 'h', 'ساعت'] : [Math.round(s / 86400), 'd', 'روز'];
+  return L(`${n} ${en} ago`, `${faNum(n)} ${fa} پیش`);
 }
-const IGWOUT = { ip: 'Spare', ipnew: 'Getting a new IP', music: 'Parked: no Instagram music', down: 'Parked: down' };
-// a spare (out of the pool: on warp6 every account has its own exit) as the panel's last test saw it
-const igWarpSpare = (w) => w.test === 'ok' ? ['Spare · ready', 'idle'] : w.test === 'no' ? [`No music country`, 'bad'] : w.test === 'down' ? ['Spare · not working', 'warn'] : ['Spare · not tested yet', 'idle'];
-function igWarpRow(i, d, w) {
-  const gws = igGw(i), own = gws.includes(w.n), bal = i.mode === 'BALANCE';
-  const igOn = /^warp/.test(i.ig || '') && !own && w.state === 'ok' && (bal || d.active === w.n);
-  const gOn = /^warp/.test(i.google || '') && i.gcc !== 'PROXY' && (d.gact ? d.gact === w.n : !gws.length && igOn);
-  const st = w.state === 'ok' ? ['Working', 'ok'] : w.state === 'out' ? (w.why === 'ip' ? igWarpSpare(w) : [IGWOUT[w.why] || 'Not in use: ' + w.why, 'warn'])
-    : w.state === 'repair' ? ['Being repaired' + (w.fails ? ` (try ${w.fails})` : ''), 'warn'] : ['Down', 'bad'];
-  const tIP = !w.ip && w.testIP, eIP = w.ip || w.testIP || '', eLoc = w.ip ? w.loc : w.testLoc;
-  const exit = eIP ? `<span class="mono" title="${esc(eIP)}">${eLoc ? esc(eLoc) + ' · ' : ''}${esc(eIP)}</span> <span class="tag">${eIP.includes(':') ? 'IPv6' : 'IPv4'}</span>`
-    : `<span class="faint">${w.state === 'out' ? (w.test === 'down' ? 'no exit in its test' : 'tested soon') : 'no exit now'}</span>`;
-  const tst = (w.testCC ? `<span>Instagram sees <b class="mono${w.test === 'no' ? ' bad' : ''}">${esc(w.testCC)}</b></span>` : '') + (tIP && w.testAt ? `<span class="faint">tested ${igAgo(Math.round(Date.now() / 1000 - w.testAt))}</span>` : '');
-  const music = w.music === 'ok' ? '<span class="good">music OK</span>' : w.music === 'no' ? `<span class="bad" title="${esc(w.musicWhy || '')}">no music</span>` : w.music === 'down' ? '<span class="bad">was down</span>' : '<span class="faint">music not tested</span>';
-  const test = w.music ? `<span>${music}${w.mbps ? ` · <b class="mono">${w.mbps}</b> Mbps` : ''}</span><span class="faint">${igAgo(w.testAge)}</span>` : w.state === 'out' ? '' : '<span class="faint">no speed test yet</span>';
-  const roles = (igOn ? '<span class="chip fo">Instagram</span>' : '') + (gOn ? '<span class="chip fo">Google</span>' : '') + (own && !gOn ? '<span class="chip">Google\'s reserve</span>' : '');
-  const useG = own && i.gw !== undefined, inUse = useG ? gOn : (igOn && (bal || d.active === w.n));
-  const prim = inUse || w.state !== 'ok' ? '' : `<button class="btn sm" data-${useG ? 'wg' : 'wu'}="${w.n}">${useG ? 'Use for Google' : 'Use'}</button>`;
-  const menu = moreMenu([{ label: 'Delete WARP ' + w.n + '…', attr: `data-wd="${w.n}"`, danger: true }]);
-  return `<div class="wrow${igOn || gOn ? ' on' : ''}${w.state === 'ok' ? '' : ' dim'}">
-    <div class="wn mono">${w.n}</div>
-    <div class="wb"><div class="w1"><span class="igd ${st[1] === 'ok' ? 'ok' : st[1] === 'bad' ? 'bad' : ''}"></span><b class="wst ${st[1]}">${st[0]}</b>
-      <span class="tag${w.plus ? ' plus' : ''}">${w.plus ? 'WARP+' : 'Free'}</span>${roles}</div>
-      <div class="w2"><span>${exit}</span>${tst}${w.gcc ? `<span>Google sees <b class="mono">${esc(w.gcc)}</b></span>` : ''}${test}</div>
-      ${w.next && w.state === 'ok' ? `<div class="w3">gets a new account soon: ${esc(w.next)}</div>` : ''}${w.old ? '<div class="w3">old account: delete and add again for automatic WARP+ keys</div>' : ''}</div>
-    <div class="wa${prim ? ' p' : ''}">${inUse ? '<span class="inuse" title="in use">✓<span class="t"> in use</span></span>' : prim}${menu}</div></div>`;
+// "old · 2 d ago" (grey) for a reading older than a few hours, else "5 min ago"
+const igxWhen = (s) => s < 0 ? '' : s > IGX_OLD ? `<span class="wold">${L('old', 'قدیمی')} · ${igxAgo(s)}</span>` : `<span class="faint">${igxAgo(s)}</span>`;
+const igxPlace = (w) => !w ? '' : /^[A-Z]{2}$/.test(w) ? igCCName(w) : w;
+const igxSeen = (s, g, key) => (((s.auto || {}).seen || {})[g] || {})[key];
+const igxKey = (c) => c.w ? c.via + ':' + c.w : c.via;
+// [class, mark, word] of one reading
+function igxMark(g, r) {
+  if (!r) return ['', '·', L('not tried', 'امتحان نشده')];
+  if (r.ok === 'ok') return g === 'GOOGLE' ? ['unp', '≈', L('opens without an account', 'بدون حساب باز می‌شود')] : ['ok', '✓', L('works', 'کار می‌کند')];
+  return ['bad', '✗', g === 'IG' && r.where ? L('no music', 'بدون موزیک') : L("doesn't work", 'کار نمی‌کند')];
+}
+// the WARP a service uses now (0 = none known / shared)
+function igxCurW(s, g, d) {
+  const i = s.info || {}; d = d || (IG.wcache && IG.wcache[s.id]);
+  if (!/^warp/.test(i[g.toLowerCase()] || '')) return 0;
+  if (g === 'GOOGLE') return i.gcc === 'PROXY' ? 0 : +i.gact || (d && d.gact) || 0;
+  if (g === 'IG') { if (i.mode !== 'BALANCE') return +i.active || (d && d.active) || 0; const w = d && d.poolIP && d.warps.find(x => x.ip === d.poolIP); return w ? w.n : 0; }
+  return 0;
+}
+// the exits one service can take here
+function igxChoices(s, g) {
+  const i = s.info || {}, d = IG.wcache && IG.wcache[s.id], route = i[g.toLowerCase()] || '', fam = route === 'warp6' ? 'warp6' : 'warp';
+  const gws = igGw(i), nw = d ? d.warps.length : (+i.warps || 0), o = [];
+  o.push({ via: 'direct', label: L('Own IP', 'IP خود سرور') }, { via: 'ipv6', label: L('Own IPv6', 'IPv6 خود سرور') });
+  // one WARP by number: Google on its own WARPs; Instagram when one WARP carries it (not shared)
+  const each = g === 'GOOGLE' || (g === 'IG' && i.mode !== 'BALANCE');
+  if (each) for (let n = 1; n <= nw; n++) {
+    if (g === 'IG' && gws.includes(n)) continue;
+    if (g === 'GOOGLE' && gws.length && !gws.includes(n)) continue;
+    const w = d && d.warps.find(x => x.n === n);
+    o.push({ via: fam, w: n, label: 'WARP ' + n, sub: fam === 'warp6' ? 'IPv6' : '', down: !!(w && w.state !== 'ok') });
+  }
+  o.push({ via: 'warp', label: each ? L('WARP · any', 'WARP · هرکدام') : 'WARP' }, { via: 'warp6', label: each ? L('WARP IPv6 · any', 'WARP IPv6 · هرکدام') : 'WARP IPv6' });
+  for (let k = 1; k <= (+i.proxies || 0); k++) { const q = igOutKinds(i)[k]; o.push({ via: 'proxy' + k, label: L('Outbound ', 'خروجی ') + k, sub: q ? q.badge + (q.remark ? ' ' + q.remark : '') : '' }); }
+  return o;
+}
+// the reading shown for one exit: its own, or for a WARP the agent's last music test (Instagram)
+function igxRead(s, g, c) {
+  const r = igxSeen(s, g, igxKey(c)); if (r) return r;
+  const d = IG.wcache && IG.wcache[s.id], w = c.w && d && d.warps.find(x => x.n === c.w);
+  if (g === 'IG' && w && (w.music === 'ok' || w.music === 'no')) return { ok: w.music === 'ok' ? 'ok' : 'bad', where: w.music === 'ok' ? '' : (w.musicWhy || '').replace(/^Instagram sees /, ''), at: w.testAge >= 0 ? Math.round(Date.now() / 1000 - w.testAge) : 0 };
+  return null;
+}
+function igxBox(s, g) {
+  const i = s.info || {}, au = s.auto || {}, route = i[g.toLowerCase()] || '';
+  const [mode] = igsvMode(s, g), pinw = (au.pinw || {})[g] || 0, curW = igxCurW(s, g);
+  const xt = IG.xt && IG.xt.srv === s.id && IG.xt.g === g ? IG.xt : null, busy = !!(xt && xt.run);
+  const d = IG.wcache && IG.wcache[s.id];
+  const ch = igxChoices(s, g);
+  const has = (c) => ch.some(x => x.via === c && x.w);
+  const isCur = (c) => c.via === route && (c.w ? c.w === curW : !(curW && has(route)));
+  const rows = ch.map((c, k) => {
+    const key = igxKey(c), cur = isCur(c), r = igxRead(s, g, c), [cls, mk, word] = igxMark(g, r);
+    const t = xt && xt.key === key ? xt : null;
+    const gcc = g === 'GOOGLE' && c.w && !r && d ? (d.warps.find(x => x.n === c.w) || {}).gcc : '';
+    let line = `${word}${r && r.where ? ` · <bdi>${esc(igxPlace(r.where))}</bdi>` : ''}${r ? ' · ' + igxWhen(igxAge(r.at)) : ''}${gcc ? ` · <span class="faint">${L('Google pages read', 'صفحه‌های Google')} <bdi>${esc(gcc)}</bdi></span>` : ''}`;
+    if (c.down) line = L('this WARP is down now', 'این WARP الان قطع است');
+    if (t && t.run) line = `<span class="iex-run">${L('switching and testing…', 'در حال تغییر و تست…')}</span>`;
+    const tag = cur ? `<span class="iex-now">${mode === 'pin' && (!c.w || pinw === c.w) ? '📌 ' : ''}${L('now', 'الان')}</span>` : '';
+    return `<button type="button" class="iex-o ${cls}${cur ? ' cur' : ''}${t ? ' just' : ''}" data-xo="${g}|${k}"${c.down || busy ? ' disabled' : ''}>
+      <span class="iex-m ${cls}">${mk}</span><span class="iex-l"><span class="iex-n"><b>${/[\u0600-\u06ff]/.test(c.label) ? esc(c.label) : `<bdi>${esc(c.label)}</bdi>`}</b>${c.sub ? ` <span class="faint"><bdi>${esc(c.sub)}</bdi></span>` : ''}${tag}</span><small>${line}</small></span></button>`;
+  }).join('');
+  // the result of the last switch / test
+  let res = '';
+  if (xt && xt.err) res = `<div class="iex-res bad">${L('Not switched: ', 'تغییر نکرد: ')}<bdi>${esc(xt.err)}</bdi></div>`;
+  else if (xt && xt.res) {
+    const r = xt.res, [cls, mk, word] = igxMark(g, r.ok ? r : null);
+    const where = r.where ? ` · <bdi>${esc(igxPlace(r.where))}</bdi>` : '', why = r.ok === 'bad' && r.why ? ` · <bdi>${esc(igExWhy(r.why, true))}</bdi>` : '';
+    res = `<div class="iex-res ${r.ok ? cls : 'warn'}"><span class="iex-m ${cls}">${r.ok ? mk : '?'}</span><span>${L('Test right after the switch: ', 'تست درست بعد از تغییر: ')}${r.ok ? word : L('no answer', 'بی‌پاسخ')}${where}${why}</span></div>`;
+  }
+  const note = g === 'GOOGLE' ? L('Sign ≈ means Gemini opens without an account on that exit (the test browser, signed out). The test account never leaves its own IP, so use with an account is not proven on any exit.',
+      'علامت ≈ یعنی Gemini روی آن خروجی بدون حساب باز می‌شود (مرورگر تست، بدون ورود). حساب تست هرگز از IP خودش بیرون نمی‌رود، پس استفاده با حساب روی هیچ خروجی ثابت نشده.')
+    : g === 'IG' ? L('Sign ✓ means Instagram places the users in a country with music.', 'علامت ✓ یعنی Instagram کاربران را در کشوری با موزیک می‌بیند.')
+    : L('Sign ✓ means YouTube Music opens on that exit.', 'علامت ✓ یعنی YouTube Music روی آن خروجی باز می‌شود.');
+  const pinNote = mode === 'pin' ? (g === 'IG' ? L('Pinned by hand: while it is broken the panel uses another exit, then comes back to it.', 'سنجاق دستی: وقتی خراب باشد پنل موقتاً خروجی دیگری می‌گذارد و بعد برمی‌گردد.')
+    : L('Pinned by hand: the panel does not move it, even when it fails. Auto lets the panel pick a working exit again.', 'سنجاق دستی: پنل جابه‌جایش نمی‌کند، حتی اگر خراب شود. با خودکار، پنل دوباره خروجی سالم انتخاب می‌کند.'))
+    + (pinw ? ' ' + L(`The agent may move it off WARP ${pinw} by itself; the panel puts it back at its next check (≤ 10 min).`, `ایجنت ممکن است خودش آن را از WARP ${pinw} جابه‌جا کند؛ پنل در بررسی بعدی (حداکثر ۱۰ دقیقه) برمی‌گرداند.`) : '') : '';
+  return `<div class="iex" data-notr>
+    <div class="iex-h"><b>${L(`${igxName(g)} exits via`, `خروجی ${igxName(g)}`)}</b><span class="grow"></span>
+      <button type="button" class="btn sm${mode === 'auto' ? ' on' : ''}" data-xauto="${g}"${busy ? ' disabled' : ''}>${mode === 'auto' ? '✓ ' : ''}${L('Auto — the panel picks', 'خودکار — پنل انتخاب می‌کند')}</button>
+      <button type="button" class="btn sm ghost" data-xtest="${g}"${busy ? ' disabled' : ''}>${g === 'IG' ? L('Test every exit', 'تست همهٔ خروجی‌ها') : L('Test now', 'تست الان')}</button></div>
+    ${res}${pinNote ? `<p class="iex-note">${pinNote}</p>` : ''}
+    <div class="iex-l2">${rows}</div>
+    <p class="iex-note">${note}</p></div>`;
+}
+async function igxTest(s, g, key, scan) {
+  IG.xt = { srv: s.id, g, key, run: true }; igRender();
+  try {
+    const r = await api('/igproxy/exit/test', { ID: s.id, Svc: g, Scan: !!scan });
+    if (r.view) s.auto = Object.assign(s.auto || {}, r.view);
+    IG.xt = { srv: s.id, g, key: r.key || key, res: r };
+  } catch (e) { IG.xt = { srv: s.id, g, key, err: e.message }; }
+  if (IG.cur && IG.cur.id === s.id) { igRender(); igRefreshAfter({ srv: s.id }); }
+}
+async function igxPick(s, g, c) {
+  const r = igxRead(s, g, c), name = igxName(g);
+  if (g === 'GOOGLE' && (!r || r.ok !== 'ok') && !confirm(r ? L(`${c.label} failed the Gemini test (${igExWhy(r.why || '', true)}). Pin Gemini to it anyway? It is tested at once; a pin is not moved by the panel.`, `${c.label} در تست جمینای رد شد. باز هم جمینای روی آن سنجاق شود؟ فوراً تست می‌شود؛ پنل سنجاق را جابه‌جا نمی‌کند.`)
+    : L(`${c.label} was never tested for Gemini. Pin Gemini to it and test it now? If it fails, switch back here or pick Auto.`, `${c.label} هیچ‌وقت برای جمینای تست نشده. جمینای روی آن سنجاق و الان تست شود؟ اگر رد شد، همین‌جا برگردانید یا خودکار را بزنید.`))) return;
+  if (g === 'IG' && r && r.ok === 'bad' && !confirm(L(`${c.label} read no music for Instagram last time. Pin Instagram to it anyway?`, `${c.label} دفعهٔ قبل برای اینستاگرام موزیک نداشت. باز هم اینستاگرام روی آن سنجاق شود؟`))) return;
+  const key = igxKey(c);
+  IG.xt = { srv: s.id, g, key, run: true }; igRender();
+  try {
+    s.auto = Object.assign(s.auto || {}, await api('/igproxy/auto', { ID: s.id, Svc: g, Mode: 'pin', Via: c.via, Warp: c.w || 0 }));
+    s.info[g.toLowerCase()] = c.via;
+    if (c.w) { if (g === 'GOOGLE') s.info.gact = String(c.w); else s.info.active = String(c.w); }
+    toast(L(`${name} → ${c.label}: testing…`, `${name} ← ${c.label}: در حال تست…`));
+  } catch (e) { IG.xt = { srv: s.id, g, key, err: e.message }; igRender(); return; }
+  return igxTest(s, g, key);
+}
+async function igxAuto(s, g) {
+  IG.xt = { srv: s.id, g, run: true }; igRender();
+  try { s.auto = Object.assign(s.auto || {}, await api('/igproxy/auto', { ID: s.id, Svc: g, Mode: 'auto' })); toast(L('Auto: the panel keeps it working', 'خودکار: پنل خودش درستش نگه می‌دارد')); }
+  catch (e) { IG.xt = { srv: s.id, g, err: e.message }; igRender(); return; }
+  return igxTest(s, g, '');
+}
+// the switches' buttons anywhere under root (the status card, the WARP tab)
+function igxWire(root, s) {
+  $$('[data-xopen]', root).forEach(b => b.onclick = () => {
+    const g = b.dataset.xopen; IG.xopen = IG.xopen === g ? '' : g; if (IG.xopen && IG.xt && IG.xt.g !== g) IG.xt = null;
+    igRender();
+    if (IG.xopen) { const el = $('.iex'); if (el && b.closest('#igtab')) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }
+    if (IG.xopen && !(IG.wcache && IG.wcache[s.id])) api('/igproxy/warps?id=' + encodeURIComponent(s.id)).then(d => { IG.wcache = IG.wcache || {}; IG.wcache[s.id] = d; if (IG.cur === s && IG.xopen) igRender(); }).catch(() => {});
+  });
+  $$('[data-xo]', root).forEach(b => b.onclick = () => { const [g, k] = b.dataset.xo.split('|'); const c = igxChoices(s, g)[+k]; if (c) igxPick(s, g, c); });
+  $$('[data-xauto]', root).forEach(b => b.onclick = () => igxAuto(s, b.dataset.xauto));
+  $$('[data-xtest]', root).forEach(b => b.onclick = () => { const g = b.dataset.xtest; igxTest(s, g, '', g === 'IG'); });
+  $$('[data-wpick]', root).forEach(b => b.onclick = () => { const [g, n] = b.dataset.wpick.split('|'); const c = igxChoices(s, g).find(x => x.w === +n); if (c) igxPick(s, g, c); });
+}
+
+// ---- the WARP tab's top: one plain line per service ("Gemini: WARP 3 · ≈ opens without an account · Germany")
+function igWarpTop(s, d) {
+  const i = s.info || {}, au = s.auto || {};
+  const line = (g) => {
+    const route = i[g.toLowerCase()] || '', nm = igxName(g);
+    const chg = `<button type="button" class="btn sm ghost" data-xopen="${g}">${L('Change', 'تغییر')}</button>`;
+    if (!/^warp/.test(route)) return `<div class="wsl"><span class="iex-m">·</span><span class="wsl-t">${L(`<b>${nm}:</b> not on WARP — it goes via <bdi>${esc(igExitWord(route, i))}</bdi>`, `<b>${nm}:</b> روی WARP نیست — از <bdi>${esc(igExitWord(route, i))}</bdi> می‌رود`)}</span>${chg}</div>`;
+    const n = igxCurW(s, g, d), what = (n ? 'WARP ' + n : 'WARP') + (route === 'warp6' ? ' · IPv6' : '');
+    let st = ['', '…', L('checking…', 'در حال بررسی…')], where = '';
+    if (g === 'IG') {
+      const cc = au.live || (igSet(i.igcc) ? i.igcc : '');
+      if (i.igp === 'FAIL') st = ['bad', '✗', L("doesn't open", 'باز نمی‌شود')];
+      else if (cc) { st = IG_NOMUSIC.includes(cc) ? ['bad', '✗', L('no music', 'بدون موزیک')] : ['ok', '✓', L('works', 'کار می‌کند')]; where = igCCName(cc); }
+    } else if (g === 'GOOGLE' && i.gcc === 'PROXY') { st = ['warn', '!', L('no WARP allowed for Google: on an outbound for now', 'WARP مجاز برای Google نیست: فعلاً روی خروجی')]; }
+    else {
+      const ex = (au.ex || {})[g] || {};
+      if (i.gem === 'FAIL' && g === 'GOOGLE') st = ['bad', '✗', L("doesn't open", 'باز نمی‌شود')];
+      else if (ex.ok === 'ok') { st = g === 'GOOGLE' ? ['unp', '≈', L('opens without an account; with an account not proven', 'بدون حساب باز می‌شود؛ با حساب ثابت نشده')] : ['ok', '✓', L('works', 'کار می‌کند')]; where = igxPlace(ex.where); }
+      else if (ex.ok === 'bad') st = ['bad', '✗', esc(igExWhy(ex.bad, true))];
+    }
+    const pin = g === 'IG' ? au.ig && au.ig.pin : au.pins && au.pins[g];
+    return `<div class="wsl ${st[0]}"><span class="iex-m ${st[0]}">${st[1]}</span><span class="wsl-t"><b>${nm}:</b> <bdi>${esc(what)}</bdi> · ${st[2]}${where ? ` · <bdi>${esc(where)}</bdi>` : ''}${pin ? ` <span class="chip">📌 ${L('pinned', 'سنجاق')}</span>` : ''}</span>${chg}</div>`;
+  };
+  return `<div class="wsls" data-notr>${['IG', 'GOOGLE'].map(line).join('')}${/^warp/.test(i.ytm || '') ? line('YTM') : ''}</div>`;
+}
+// one WARP account: the state, then only what differs between accounts
+function igWarpRow(s, d, w) {
+  const i = s.info || {}, gws = igGw(i), bal = i.mode === 'BALANCE', now = Date.now() / 1000;
+  const igOnW = /^warp/.test(i.ig || ''), gOnW = /^warp/.test(i.google || '') && i.gcc !== 'PROXY';
+  const igUse = igOnW && w.state === 'ok' && igxCurW(s, 'IG', d) === w.n;
+  const gUse = gOnW && d.gact === w.n;
+  const gOwn = gws.includes(w.n), forIG = !gOwn, forG = !gws.length || gOwn;
+  const st = w.state === 'ok' ? ['ok', L('Working', 'سالم')] : w.state === 'out' ? (w.why === 'ip' ? ['idle', L('Spare', 'یدک')] : w.why === 'ipnew' ? ['idle', L('Getting a new IP', 'در حال گرفتن IP تازه')] : w.why === 'music' ? ['warn', L('Parked: no music', 'کنار: بدون موزیک')] : ['warn', L('Parked', 'کنار گذاشته')])
+    : w.state === 'repair' ? ['warn', L('Being repaired', 'در حال تعمیر')] : ['bad', L('Down', 'قطع')];
+  // Instagram: the agent's last music test (a spare: the panel's own test)
+  let ig, igAge = w.testAge;
+  if (!forIG) ig = ['', '—', L('kept for Gemini', 'مخصوص جمینای')];
+  else if (w.music === 'ok') ig = ['ok', '✓', L('music OK', 'موزیک سالم')];
+  else if (w.music === 'no') ig = ['bad', '✗', L('no music', 'بدون موزیک')];
+  else if (w.music === 'down') ig = ['bad', '✗', L('was down', 'قطع بود')];
+  else if (w.test === 'ok') { ig = ['ok', '✓', L('music country', 'کشور با موزیک')]; igAge = w.testAt ? Math.round(now - w.testAt) : -1; }
+  else if (w.test === 'no') { ig = ['bad', '✗', L('no music', 'بدون موزیک')]; igAge = w.testAt ? Math.round(now - w.testAt) : -1; }
+  else { ig = ['', '·', L('not tested', 'تست نشده')]; igAge = -1; }
+  if (ig[0] && igAge > IGX_OLD) ig[0] += ' old';
+  // Gemini: the test browser's reading of this WARP (the switch's memory)
+  const gfam = i.google === 'warp6' ? 'warp6' : 'warp', gr = igxSeen(s, 'GOOGLE', gfam + ':' + w.n) || igxSeen(s, 'GOOGLE', (gfam === 'warp6' ? 'warp' : 'warp6') + ':' + w.n);
+  let gm = !forG ? ['', '—', L('kept for Instagram', 'مخصوص اینستاگرام')] : igxMark('GOOGLE', gr);
+  const gAge = gr ? igxAge(gr.at) : -1;
+  if (gm[0] && gAge > IGX_OLD) gm[0] += ' old';
+  const use = (on) => on ? `<span class="wuse">${L('in use', 'در استفاده')}</span>` : '';
+  const cell = (k, m, more, age, on) => `<div class="wc"><small>${k}</small><span class="wv ${m[0]}"><span class="iex-m ${m[0].split(' ')[0]}">${m[1]}</span>${m[2]}${use(on)}</span>${more || age >= 0 ? `<span class="wx">${more || ''}${more && age >= 0 ? ' · ' : ''}${igxWhen(age)}</span>` : ''}</div>`;
+  const gMore = gr && gr.where && gr.ok === 'ok' ? `<bdi>${esc(igxPlace(gr.where))}</bdi>` : gr && gr.ok === 'bad' ? `<bdi>${esc(igExWhy(gr.why || '', true))}</bdi>` : '';
+  // switch buttons: only on accounts that passed for that service; otherwise a plain warning
+  const acts = [], warns = [];
+  if (w.state === 'ok' && forIG && igOnW && !igUse && !bal) {
+    if (ig[2] && ig[1] === '✓' && !/old/.test(ig[0])) acts.push(`<button class="btn sm" data-wpick="IG|${w.n}">${L('Use for Instagram', 'برای اینستاگرام')}</button>`);
+    else warns.push(L('Not offered for Instagram: no fresh music test passed', 'برای اینستاگرام پیشنهاد نمی‌شود: تست موزیک تازه‌ای پاس نشده'));
+  }
+  if (w.state === 'ok' && forG && gOnW && !gUse) {
+    if (gr && gr.ok === 'ok' && gAge <= IGX_OLD) acts.push(`<button class="btn sm" data-wpick="GOOGLE|${w.n}">${L('Use for Gemini', 'برای جمینای')}</button>`);
+    else warns.push(gr && gr.ok === 'bad' ? L('Not offered for Gemini: it failed the Gemini test', 'برای جمینای پیشنهاد نمی‌شود: در تست جمینای رد شد')
+      : L('Not offered for Gemini: no fresh Gemini test here — try it with “Change” above', 'برای جمینای پیشنهاد نمی‌شود: تست تازهٔ جمینای ندارد — با «تغییر» در بالا امتحان کنید'));
+  }
+  const eIP = w.ip || w.testIP || '', eLoc = w.ip ? w.loc : w.testLoc;
+  const dl = (k, v) => v ? `<div><span>${k}</span><b>${v}</b></div>` : '';
+  const det = [dl(L('Exit IP', 'IP خروجی'), eIP ? `<span class="mono" dir="ltr">${esc(eIP)}</span> · ${eIP.includes(':') ? 'IPv6' : 'IPv4'}${eLoc ? ' · ' + esc(eLoc) : ''}` : ''),
+    dl(L('Plan', 'نوع'), w.plus ? 'WARP+' : L('Free', 'رایگان')),
+    dl(L('Google pages read', 'صفحه‌های Google'), w.gcc ? `<bdi>${esc(w.gcc)}</bdi> <small>${L('(the country on Google\'s own pages, without opening Gemini — not proof that Gemini works)', '(کشور روی صفحه‌های خود Google، بدون باز کردن Gemini — نشانهٔ کار کردن Gemini نیست)')}</small>` : ''),
+    dl(L('Music test', 'تست موزیک'), w.musicWhy ? `<bdi>${esc(w.musicWhy)}</bdi>` : ''),
+    dl(L('Endpoint', 'اندپوینت'), w.endpoint ? `<span class="mono" dir="ltr">${esc(w.endpoint)}</span>` : ''),
+    dl(L('Note', 'یادداشت'), w.next && w.state === 'ok' ? L('gets a new account soon: ', 'به‌زودی حساب تازه می‌گیرد: ') + `<bdi>${esc(w.next)}</bdi>` : w.old ? L('old account: delete and add again for automatic WARP+ keys', 'حساب قدیمی: برای کلید خودکار WARP+ حذف و دوباره اضافه کنید') : '')].join('');
+  const menu = moreMenu([{ label: L('Delete WARP ', 'حذف WARP ') + w.n + '…', attr: `data-wd="${w.n}"`, danger: true }]);
+  return `<div class="wacc${igUse || gUse ? ' on' : ''}${w.state === 'ok' ? '' : ' dim'}">
+    <div class="wa1"><span class="wn mono">${w.n}</span><span class="wst ${st[0]}"><i class="igd ${st[0] === 'ok' ? 'ok' : st[0] === 'bad' ? 'bad' : ''}"></i>${st[1]}</span><span class="grow"></span>${menu}</div>
+    <div class="wcs">${cell(igxName('IG'), ig, '', forIG ? igAge : -1, igUse)}${cell(igxName('GOOGLE'), gm, gMore, forG ? gAge : -1, gUse)}
+      <div class="wc"><small>${L('Speed', 'سرعت')}</small><span class="wv">${w.mbps ? `<b class="mono">${w.mbps}</b>&nbsp;Mbps` : '<span class="faint">—</span>'}</span></div></div>
+    ${acts.length || warns.length ? `<div class="wa2">${acts.join('')}${warns.map(x => `<span class="wwarn">${x}</span>`).join('')}</div>` : ''}
+    ${det ? `<details class="wdt"><summary>${L('Details', 'جزئیات')}</summary><div class="wdl">${det}</div></details>` : ''}</div>`;
 }
 function igWarpDraw(d, err) {
   const box = $('#igwl'); if (!box || !IG.cur) return;
-  const i = IG.cur.info;
-  if (err && !d) { box.innerHTML = `<div class="mcrit" style="margin:0">Couldn't read the WARPs: ${esc(err)} <button class="btn sm" id="igwrt">Try again</button></div>`; $('#igwrt').onclick = () => { igWarpDraw(); igWarpLoad(IG.cur.id); }; return; }
+  const s = IG.cur, i = s.info;
+  if (err && !d) { box.innerHTML = `<div class="mcrit" style="margin:0">${L("Couldn't read the WARPs: ", 'WARPها خوانده نشد: ')}${esc(err)} <button class="btn sm" id="igwrt">${L('Try again', 'دوباره')}</button></div>`; $('#igwrt').onclick = () => { igWarpDraw(); igWarpLoad(IG.cur.id); }; return; }
   if (!d) { box.innerHTML = '<div class="skel" style="height:64px"></div>'.repeat(Math.min(8, Math.max(2, +i.warps || 3))); return; }
   const ws = d.warps, ok = ws.filter(w => w.state === 'ok').length, idle = ws.filter(w => w.state === 'out').length, bad = ws.length - ok - idle;
-  $('#igwsum').innerHTML = ws.length ? `<span class="chip" data-notr>${ws.length}</span>${bad ? `<span class="chip bad" data-notr>${L(bad + ' down', faNum(bad) + ' قطع')}</span>` : ''}` : '';
-  $('.igw .wsum').innerHTML = igWarpSvc(i, d);
-  if ($('#igwline')) $('#igwline').innerHTML = igWarpLine(IG.cur, d);
+  if ($('#igwsum')) $('#igwsum').innerHTML = ws.length ? `<span class="chip" data-notr>${igNum(ws.length)}</span>${bad ? `<span class="chip bad" data-notr>${L(bad + ' down', faNum(bad) + ' قطع')}</span>` : ''}` : '';
+  if ($('#igwtop')) { $('#igwtop').innerHTML = igWarpTop(s, d); igxWire($('#igwtop'), s); }
+  if ($('#igwline')) $('#igwline').innerHTML = igWarpLine(s, d);
+  const need = igWarpNeedText(s), pool = i.mode === 'BALANCE' && /^warp/.test(i.ig || '') && d.poolIP;
+  if ($('#igwmore')) $('#igwmore').innerHTML = (need ? `<p>${esc(need)}</p>` : '')
+    + (pool ? `<p>${L('Instagram leaves from one exit IP', 'اینستاگرام از یک IP خروجی بیرون می‌رود')} (<span class="mono" dir="ltr">${esc(d.poolIP)}</span>). ${L('The other accounts are spares: they take over when it fails.', 'بقیهٔ حساب‌ها یدک‌اند: اگر خراب شود جایش را می‌گیرند.')}</p>` : '')
+    + `<p>${L('Each account shows its last test: Instagram = the music test, Gemini = the test browser opening Gemini without an account on that WARP. A test older than 6 hours reads “old”: it is not a problem now, only not fresh.', 'هر حساب آخرین تستش را نشان می‌دهد: اینستاگرام = تست موزیک، جمینای = باز کردن Gemini بدون حساب در مرورگر تست روی همان WARP. تست قدیمی‌تر از ۶ ساعت «قدیمی» نوشته می‌شود: یعنی تازه نیست، نه اینکه الان مشکل دارد.')}</p>`
+    + `<p>${L('The panel keeps as many WARP accounts as this server needs: it makes new ones when good ones are missing (a few at a time, so Cloudflare never blocks the server), tests the spares in the background, and removes the extra and broken ones at night.', 'پنل به اندازهٔ نیاز این سرور حساب WARP نگه می‌دارد: وقتی حساب سالم کم باشد خودش حساب تازه می‌سازد (چندتا چندتا، تا Cloudflare سرور را نبندد)، یدک‌ها را در پس‌زمینه تست می‌کند و اضافه‌ها و خراب‌ها را شب حذف می‌کند.')}</p>`;
   if (!ws.length) { box.innerHTML = `<div class="empty" style="padding:18px 10px"><div class="big">☁️</div>${L('No WARP account on this server. The panel makes them by itself when a service goes through WARP.', 'این سرور حساب WARP ندارد. وقتی سرویسی از WARP برود پنل خودش می‌سازد.')}</div>`; return; }
-  box.innerHTML = (err ? `<div class="mwarn">Couldn't refresh (${esc(err)}) — showing what was read ${igAgo(Math.round(Date.now() / 1000 - d.at))}.</div>` : '')
-    + (d.sel === 'none' ? '<div class="mwarn">No WARP has Instagram music and the minimum speed now, so the current one is kept. The panel looks for a better IP by itself.</div>' : '')
-    + ws.map(w => igWarpRow(i, d, w)).join('')
-    + (i.mode === 'BALANCE' && /^warp/.test(i.ig || '') && d.poolIP ? `<div class="mdesc">Instagram leaves from one exit IP (<span class="mono">${esc(d.poolIP)}</span>). The other accounts are spares: they take over when it fails.</div>` : '');
-  $$('[data-wu]', box).forEach(b => b.onclick = () => igAct(igS({ action: 'warp_use', n: b.dataset.wu })));
-  $$('[data-wg]', box).forEach(b => b.onclick = () => igAct(igS({ action: 'google_use', n: b.dataset.wg })));
-  $$('[data-wd]', box).forEach(b => b.onclick = () => igAct(igS({ action: 'warp_del', n: b.dataset.wd }), `Delete WARP ${b.dataset.wd} on ${IG.cur.name}? Its account is removed and the WARPs after it move up one number. The panel then leaves the number of WARPs here alone for a day.`, { title: 'Delete WARP' }));
+  box.innerHTML = (err ? `<div class="mwarn">${L("Couldn't refresh", 'تازه نشد')} (${esc(err)}) — ${L('showing what was read', 'آنچه خوانده شده بود')} ${igxAgo(Math.round(Date.now() / 1000 - d.at))}.</div>` : '')
+    + (d.sel === 'none' ? `<div class="mwarn">${L('No WARP has Instagram music and the minimum speed now, so the current one is kept. The panel looks for a better IP by itself.', 'هیچ WARP الان موزیک اینستاگرام و حداقل سرعت را ندارد، پس همین فعلی می‌ماند. پنل خودش دنبال IP بهتر می‌گردد.')}</div>` : '')
+    + ws.map(w => igWarpRow(s, d, w)).join('');
+  igxWire(box, s);
+  $$('[data-wd]', box).forEach(b => b.onclick = () => igAct(igS({ action: 'warp_del', n: b.dataset.wd }), L(`Delete WARP ${b.dataset.wd} on ${IG.cur.name}? Its account is removed and the WARPs after it move up one number. The panel then leaves the number of WARPs here alone for a day.`, `WARP ${b.dataset.wd} روی ${IG.cur.name} حذف شود؟ حسابش پاک می‌شود و WARPهای بعدی یک شماره بالا می‌آیند. پنل تا یک روز تعداد WARPهای اینجا را دست نمی‌زند.`), { title: L('Delete WARP', 'حذف WARP') }));
 }
 async function igWarpLoad(id, fresh) {
   const here = () => IG.cur && IG.cur.id === id && IG.tab === 'warp';
@@ -4987,7 +5173,7 @@ async function igWarpLoad(id, fresh) {
     IG.wcache = IG.wcache || {}; IG.wcache[id] = d;
     if (here()) igWarpDraw(d);
   } catch (e) { if (here()) igWarpDraw(IG.wcache && IG.wcache[id], e.message); }
-  if (fresh && $('#igwt')) { $('#igwt').disabled = false; $('#igwt').textContent = 'Test all'; }
+  if (fresh && $('#igwt')) $('#igwt').disabled = false;
 }
 // "Country per WARP": Google's country for every WARP, asked fresh, written into the rows
 async function igWarpCountries(id) {
