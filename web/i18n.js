@@ -1670,6 +1670,9 @@ window.TP_FA = {
 "Not measured:": "اندازه‌گیری نشده:",
 "▶ Run benchmark": "▶ اجرای بنچمارک",
 "one benchmark at a time — wait for the running one": "هر بار یک بنچمارک — صبر کنید بنچمارک در حال اجرا تمام شود",
+"this route is being measured — wait for it to finish": "این مسیر در حال اندازه‌گیری است — صبر کنید تمام شود",
+"this route is already being measured — wait for it to finish": "این مسیر همین حالا در حال اندازه‌گیری است — صبر کنید تمام شود",
+"a server of this route is in a fail-back check of a tunnel — wait for it to finish": "یکی از سرورهای این مسیر در بررسی بازگشت یک تانل است — صبر کنید تمام شود",
 "🤖 automatic benchmark is off": "🤖 بنچمارک خودکار خاموش است",
 "🤖 not measured automatically: no tunnel runs here": "🤖 خودکار اندازه‌گیری نمی‌شود: تانلی اینجا روشن نیست",
 "No method worked in this run.": "در این اجرا هیچ روشی کار نکرد.",
@@ -1941,6 +1944,10 @@ window.TP_FA = {
     [/^(\d+) outages? · ([0-9dhms]+) down$/, '$1 قطعی · $2 قطع'],
     [/^▾ (\d+) short drops \(under 1 min\)$/, '▾ $1 قطعی کوتاه (زیر ۱ دقیقه)'],
     // the Benchmark page
+    // routes with no server in common are measured at the same time; one that shares a server waits (bench.go benchBusy)
+    [/^(.+) is in another benchmark — wait for it to finish \(two benchmarks over one server would skew each other's numbers\)$/, (m, a) => tr(a) + ' در بنچمارک دیگری است — صبر کنید تمام شود (دو بنچمارک روی یک سرور عددهای همدیگر را خراب می‌کنند)'],
+    [/^(.+) is in another benchmark \((.+) → (.+)\) — wait for it to finish: two benchmarks over one server's link would skew each other's numbers$/, (m, a, b, c) => tr(a) + ' در بنچمارک دیگری است (' + b + ' → ' + tr(c) + ') — صبر کنید تمام شود: دو بنچمارک روی لینک یک سرور عددهای همدیگر را خراب می‌کنند'],
+    [/^this route is being measured over (IPv4|IPv6) — wait for it to finish$/, 'این مسیر روی $1 در حال اندازه‌گیری است — صبر کنید تمام شود'],
     [/^(\d+) tunnels running$/, '$1 تانل روشن'],
     [/^No (IPv4|IPv6) on this route\.$/, 'این مسیر $1 ندارد.'],
     [/^(past run · )?measured (just now|\d+ (?:min|h|d) ago)$/, (m, p, a) => (p ? 'اجرای قبلی · ' : '') + 'اندازه‌گیری شده ' + tr(a)],

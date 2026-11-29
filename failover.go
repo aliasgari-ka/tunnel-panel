@@ -595,9 +595,9 @@ func (a *App) Failback(t *Tunnel) {
 	if fo == nil {
 		return
 	}
-	j, err := a.jobs.start("bench", "failback-check")
-	if err != nil {
-		return // a benchmark is running; try next round
+	j, _ := a.jobs.startSlots("bench", "failback-check", benchSlots(t.ServerID, t.ForeignID))
+	if j == nil {
+		return // a benchmark is running on one of its servers; try next round
 	}
 	ctx, cancel := j.context(15 * time.Minute)
 	defer cancel()

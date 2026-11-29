@@ -3018,10 +3018,23 @@ function tunnelModal(t) {
 // One card per route (Iran server → foreign server), one section per address family: which
 // methods work there now, best first, the users' method marked, failures folded under one line
 // each, each method's trend as a sparkline. The benchmark runs on the server; the page only
-// watches it (BN.job survives navigation, /bench/active re-attaches after a reload).
-let benchTimer = null, benchPoll = null;
-const BN = { job: null, req: null, view: {}, fam: '', only: '', open: new Set(), prog: null };
+// watches it (BN.runs survives navigation, /bench/active re-attaches after a reload). Routes with no
+// server in common are measured at the same time: BN.runs holds each run the page follows, by job.
+let benchPoll = null;
+const BN = { runs: new Map(), view: {}, fam: '', only: '', open: new Set() };
 const bnKey = (i, f) => i + '|' + (f || '');
+// the run the page follows on a route+family (running, or just finished and not closed), or null
+const bnRunOf = (iran, foreign, fam) => [...BN.runs.values()].find(r => r.req.iranId === iran && (r.req.foreignId || '') === (foreign || '') && (r.req.family || 'v4') === fam) || null;
+// why a route can't start a run now ('' = it can): a benchmark holds each of its two servers
+function bnBusyWhy(p) {
+  for (const r of BN.runs.values()) {
+    if (!r.running) continue;
+    const ri = r.req.iranId, rf = r.req.foreignId || '';
+    if (ri === p.iran && rf === p.foreign) return 'this route is being measured — wait for it to finish';
+    if (ri === p.iran || rf === p.foreign) return `${ri === p.iran ? serverName(p.iran) : p.foreign ? serverName(p.foreign) : 'this panel host'} is in another benchmark — wait for it to finish (two benchmarks over one server would skew each other's numbers)`;
+  }
+  return '';
+}
 const bnAge = (u) => { const s = Math.max(0, Math.floor(Date.now() / 1000) - u); return s < 90 ? 'just now' : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : `${Math.floor(s / 86400)} d ago`; };
 const bnIn = (u) => { const s = u - Math.floor(Date.now() / 1000); return s <= 600 ? 'within 10 min' : s < 3600 ? `in ${Math.round(s / 60)} min` : s < 86400 ? `in ${Math.round(s / 3600)} h` : `in ${Math.round(s / 86400)} d`; };
 const bnMb = (v) => v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(0) : v > 0 ? v.toFixed(1) : '0';
@@ -3043,17 +3056,18 @@ function bnSpark(pts) {
 function viewBench(w) {
   w.innerHTML = topbar('Benchmark', 'One line per route: the method users are on, the best one, when it was measured and what to do next. Click a route for the whole comparison.',
     '<button class="btn sm" id="bnpair">＋ Another pair</button>');
-  w.appendChild(h(`<div class="bn"><div id="bnrun"></div><div id="bnauto"></div>
+  w.appendChild(h(`<div class="bn"><div id="bnrun" class="bn-runs"></div><div id="bnauto"></div>
     <div id="bnlist"><div class="skel" style="height:160px"></div></div><div id="bnfoot"></div></div>`));
   $('#bnpair', w).onclick = () => bnPairModal();
   // one click handler for the whole list: rows open and close, buttons act on their route
   $('#bnlist', w).onclick = bnClick;
   $('#bnlist', w).onkeydown = (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.hasAttribute && e.target.hasAttribute('data-row')) { e.preventDefault(); bnClick(e); } };
   bnLoad();
-  // re-attach to a running (or just finished) benchmark
-  api('/bench/active').then(a => { if (a && a.job && (a.running || BN.job === a.job)) bnWatch(a.job, a.req || {}); }).catch(() => {});
+  // the runs this page follows, then re-attach to the running (or just finished) ones on the server
+  BN.runs.forEach(r => { if (r.j) bnRunCard(r); });
+  api('/bench/active').then(a => { ((a && (a.runs || (a.job ? [a] : []))) || []).forEach(x => { if (x.job && (x.running || BN.runs.has(x.job))) bnWatch(x.job, x.req || {}); }); }).catch(() => {});
   if (benchPoll) clearInterval(benchPoll);
-  benchPoll = setInterval(() => { if (STATE.view !== 'bench' || !$('#bnlist')) { clearInterval(benchPoll); benchPoll = null; return; } if (!document.hidden && !benchTimer) bnLoad(); }, 30000);
+  benchPoll = setInterval(() => { if (STATE.view !== 'bench' || !$('#bnlist')) { clearInterval(benchPoll); benchPoll = null; return; } if (!document.hidden && ![...BN.runs.values()].some(r => r.running)) bnLoad(); }, 30000);
 }
 let BND = null; // the page's data: history, schedule, switches, live results of the running route
 async function bnLoad() {
@@ -3063,11 +3077,9 @@ async function bnLoad() {
   // (or by another page long ago) had none or an old one, and hot-standby tunnels showed their
   // own method (Plain GRE) while the users were on BackPack reverse — right only on a later paint
   bnFreshTunnels(tl);
-  let live = null;
-  if (BN.job && BN.req && BN.req.iranId) {
-    try { live = await api(`/bench/results?iran=${encodeURIComponent(BN.req.iranId)}&foreign=${encodeURIComponent(BN.req.foreignId || '')}&family=${BN.req.family || 'v4'}`); } catch (e) {}
-  }
-  BND = { hist: hist || [], st: st || {}, skip: skip || {}, live };
+  // each followed run's results so far
+  await Promise.all([...BN.runs.values()].filter(r => r.req && r.req.iranId).map(bnLive));
+  BND = { hist: hist || [], st: st || {}, skip: skip || {} };
   bnPaint();
 }
 // bnFreshTunnels takes into STATE.tunnels what the page reads of each tunnel from a fresh /tunnels list
@@ -3086,7 +3098,7 @@ function bnRoutes() {
   const ownOk = (id) => shownOwner((serverById(id) || {}).owner);
   hist.filter(r => ownOk(r.iranId)).forEach(r => add(r.iranId, r.foreignId));
   (st.routes || []).filter(r => ownOk(r.iranId)).forEach(r => add(r.iranId, r.foreignId));
-  if (BN.req && BN.req.iranId && ownOk(BN.req.iranId)) add(BN.req.iranId, BN.req.foreignId);
+  BN.runs.forEach(r => { if (r.req.iranId && ownOk(r.req.iranId)) add(r.req.iranId, r.req.foreignId); });
   const hasFam = (id, f) => { const s = id ? serverById(id) : null, g = STATE.settings || {}; return f === 'v4' ? !!(s ? s.ipv4 : true) : !!(s ? s.ipv6 : g.localIPv6); };
   const out = [...pairs.values()].map(p => {
     p.fams = ['v4', 'v6'].filter(f => (hasFam(p.iran, f) && hasFam(p.foreign, f)) || hist.some(r => r.iranId === p.iran && (r.foreignId || '') === p.foreign && r.family === f));
@@ -3119,10 +3131,10 @@ const BN_RANK = { live: 0, bad: 1, fail: 2, better: 3, unmeasured: 4, none: 4, o
 function bnState(p, f) {
   const { hist, st } = BND;
   const runs = hist.filter(r => r.iranId === p.iran && (r.foreignId || '') === p.foreign && r.family === f); // newest first
-  const running = !!(BN.req && BN.req.iranId === p.iran && (BN.req.foreignId || '') === p.foreign && (BN.req.family || 'v4') === f && BN.running);
+  const br = bnRunOf(p.iran, p.foreign, f), running = !!(br && br.running);
   let run = runs[0] || null, results = run ? run.results || [] : [];
-  const live = running && BND.live && BND.live.length;
-  if (live) { results = BND.live; run = { at: Math.max(...BND.live.map(r => r.at || 0)) || Math.floor(Date.now() / 1000), live: true }; }
+  const live = running && br.live && br.live.length;
+  if (live) { results = br.live; run = { at: Math.max(...br.live.map(r => r.at || 0)) || Math.floor(Date.now() / 1000), live: true }; }
   const ok = results.filter(r => r.ok), best = ok[0] || null;
   const { users, standby } = bnUse(p, f);
   const uOk = ok.find(x => users.has(x.method)) || null;
@@ -3197,7 +3209,7 @@ function bnTop(all, routes) {
 // verdict with its one action and the age of the measurement under it. Names and numbers are each
 // isolated (bdi / dir=ltr), so a Persian name next to a Latin one never reorders the arrow or flags.
 function bnRow(p, f, s) {
-  const k = p.k + '|' + f, open = BN.open.has(k), busy = !!BN.job && BN.running;
+  const k = p.k + '|' + f, open = BN.open.has(k), busy = bnBusyWhy(p);
   const fl = (id, d) => { const s2 = id ? serverById(id) : null; return s2 && s2.country ? flag(s2.country) : d; };
   const on = p.tunnels.filter(t => t.active);
   const tn = p.tunnels.length ? `<small class="bn-tns"><span class="led${on.length ? ' on' : ''}"></span><bdi data-notr>${p.tunnels.map(t => esc(t.name)).join(', ')}</bdi></small>` : '<small class="faint">no tunnel</small>';
@@ -3222,10 +3234,10 @@ function bnRow(p, f, s) {
   if (s.running) when = '<small class="faint">results come in as each method finishes</small>';
   else if (s.run && s.kind !== 'old') when = `<small class="bn-ag ${s.stale ? 'bn-old2' : 'faint'}" title="${esc(new Date(s.run.at * 1000).toLocaleString())}">measured ${bnAge(s.run.at)}</small>`;
   // the one verdict and the one next step
-  const runBtn = (pri) => `<button class="btn sm${pri ? ' pri' : ''}" data-run="${f}"${busy ? ' disabled title="one benchmark at a time — wait for the running one"' : ''}>▶ Run</button>`;
+  const runBtn = (pri) => `<button class="btn sm${pri ? ' pri' : ''}" data-run="${f}"${busy ? ` disabled title="${esc(busy)}"` : ''}>▶ Run</button>`;
   const applyBtn = (pri) => s.best && p.tunnels.length ? `<button class="btn sm${pri ? ' pri' : ''}" data-apply="${esc(s.best.method)}" data-fam="${f}" title="Switch one of this route's tunnels to ${esc(methodTitle(s.best.method))}">Apply</button>` : '';
   const say = (cls, txt) => `<span class="bn-vd ${cls}">${txt}</span>`, acts = (h2) => h2 ? `<span class="bn-bt">${h2}</span>` : '';
-  const pr = BN.prog && BN.prog.n ? `${BN.prog.i}/${BN.prog.n}` : '';
+  const br = bnRunOf(p.iran, p.foreign, f), pr = br && br.prog && br.prog.n ? `${br.prog.i}/${br.prog.n}` : '';
   const next = {
     live: `<span class="pill acc">measuring${pr ? ' ' + pr : '…'}</span>`,
     none: say('bn-old2', 'not measured yet') + acts(runBtn(true)),
@@ -3276,12 +3288,12 @@ function bnClick(e) {
 function bnFamSection(p, f) {
   const { hist, st, skip } = BND;
   const runs = hist.filter(r => r.iranId === p.iran && (r.foreignId || '') === p.foreign && r.family === f); // newest first
-  const running = BN.req && BN.req.iranId === p.iran && (BN.req.foreignId || '') === p.foreign && (BN.req.family || 'v4') === f;
-  const busy = !!BN.job && BN.running;
+  const br = bnRunOf(p.iran, p.foreign, f), running = !!(br && br.running), live = running && br.live && br.live.length ? br.live : null;
+  const busy = bnBusyWhy(p);
   const vk = p.k + '|' + f, pick = BN.view[vk] && runs.find(r => r.id === BN.view[vk]);
   // the run shown: a past one picked from the history, the live one while it runs, else the newest
   let run = pick || runs[0] || null, results = run ? run.results || [] : [];
-  if (!pick && running && BND.live && BND.live.length) { results = BND.live; run = { at: Math.max(...BND.live.map(r => r.at || 0)) || Math.floor(Date.now() / 1000), live: true }; }
+  if (!pick && live) { results = live; run = { at: Math.max(...live.map(r => r.at || 0)) || Math.floor(Date.now() / 1000), live: true }; }
   const sched = (st.routes || []).find(r => r.iranId === p.iran && (r.foreignId || '') === p.foreign && r.family === f);
   const fail = (st.fails || []).find(r => r.iranId === p.iran && (r.foreignId || '') === p.foreign && r.family === f);
   const { users, standby } = bnUse(p, f);
@@ -3325,7 +3337,7 @@ function bnFamSection(p, f) {
   const k = bnKey(p.iran, p.foreign), maxMB = st.maxMB || 6;
   const nRun = (sched && sched.running && sched.running.length) || [...users, ...standby].length;
   const nAll = bnAll(f).length;
-  const runBtn = `<button class="btn sm ${run ? '' : 'pri'}" data-run="${f}"${busy ? ' disabled title="one benchmark at a time — wait for the running one"' : ''}>▶ Run benchmark</button>`;
+  const runBtn = `<button class="btn sm ${run ? '' : 'pri'}" data-run="${f}"${busy ? ` disabled title="${esc(busy)}"` : ''}>▶ Run benchmark</button>`;
   const cost = `<small class="faint bn-cost">≤ ${(nRun || nAll) * 2 * maxMB} MB</small>`;
   let next = '';
   if (sched && st.hours) next = `<span>${sched.next <= now ? '🤖 due for the automatic run now' : '🤖 next automatic run ' + bnIn(sched.next)}${sched.nextFull ? ' · every method' : ''}</span>`;
@@ -3333,10 +3345,10 @@ function bnFamSection(p, f) {
   else if (!sched) next = '<span>🤖 not measured automatically: no tunnel runs here</span>';
   const hl = runs.slice(0, 8).map(r => {
     const b = (r.results || []).find(x => x.recommended), n = (r.results || []).filter(x => x.ok).length;
-    const on = (pick ? pick.id : (runs[0] || {}).id) === r.id && !(running && BND.live);
+    const on = (pick ? pick.id : (runs[0] || {}).id) === r.id && !live;
     return `<button class="bn-h${on ? ' on' : ''}" data-hv="${r.id === (runs[0] || {}).id ? '' : esc(r.id)}" data-fam="${f}"><span class="mono">${new Date(r.at * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' })} ${new Date(r.at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span><b>${b ? esc(methodTitle(b.method)) : '—'}</b><small class="faint">${n}/${(r.results || []).length} ok${r.full ? ' · all' : ''}${r.auto ? ' · 🤖' : ''}</small></button>`;
   }).join('');
-  return h(`<div class="bn-fam${running && busy ? ' live' : ''}">
+  return h(`<div class="bn-fam${running ? ' live' : ''}">
     <div class="bn-fh"><b class="bn-fn">${famName(f)}</b>${fresh}<span class="bn-sp1"></span>${cost}${runBtn}</div>
     ${failBox}${usersWarn}
     ${ok.length ? `<div class="bn-rows">${rows}</div>` : run ? '<div class="bn-none">No method worked in this run.</div>' : '<div class="bn-none faint">Not measured yet — run the benchmark to see which methods work here.</div>'}
@@ -3391,30 +3403,40 @@ function bnPairModal() {
   f.onsubmit = (ev) => { ev.preventDefault(); const iran = f.iran.value, foreign = f.foreign.value || '', fam = f.family.value; m.remove();
     bnRunModal({ k: bnKey(iran, foreign), iran, foreign, tunnels: STATE.tunnels.filter(t => t.serverId === iran && (t.foreignId || '') === foreign), label: `${serverName(iran)} → ${foreign ? serverName(foreign) : 'this panel host'}` }, fam); };
 }
+// bnLive reads a followed run's route results so far (the page shows them while it runs)
+async function bnLive(r) {
+  try { r.live = await api(`/bench/results?iran=${encodeURIComponent(r.req.iranId)}&foreign=${encodeURIComponent(r.req.foreignId || '')}&family=${r.req.family || 'v4'}`); } catch (e) {}
+}
+// bnWatch follows one run, each with its own timer and card: routes with no server in common run together
 function bnWatch(job, req) {
-  BN.job = job; BN.req = req; BN.running = true;
-  if (benchTimer) clearInterval(benchTimer);
+  let r = BN.runs.get(job);
+  if (!r) { r = { job, req, running: true, prog: null, live: null, j: null, timer: null }; BN.runs.set(job, r); }
+  if (r.timer) clearInterval(r.timer);
   const tick = async () => {
     let j;
     try { j = await api('/jobs?id=' + job); } catch (e) { return; }
+    r.j = j;
     const done = j.status !== 'running';
-    BN.running = !done;
-    if (done) { clearInterval(benchTimer); benchTimer = null; }
+    r.running = !done;
+    if (done) { clearInterval(r.timer); r.timer = null; }
     if (STATE.view !== 'bench' || !$('#bnrun')) return;
-    bnRunCard(j, req, job);
+    bnRunCard(r);
     if (done) { await bnLoad(); return; }
     // while it runs only the route's results change
-    try { if (BND) { BND.live = await api(`/bench/results?iran=${encodeURIComponent(req.iranId)}&foreign=${encodeURIComponent(req.foreignId || '')}&family=${req.family || 'v4'}`); bnPaint(); } else await bnLoad(); } catch (e) {}
+    if (BND) { await bnLive(r); bnPaint(); } else await bnLoad();
   };
-  benchTimer = setInterval(tick, 2000); tick();
+  r.timer = setInterval(tick, 2000); tick();
 }
-// the running benchmark: route, progress, the method being measured, cancel, the log folded
-function bnRunCard(j, req, job) {
-  const box = $('#bnrun'); if (!box) return;
+// one running benchmark: route, progress, the method being measured, cancel, the log folded
+function bnRunCard(r) {
+  const wrap = $('#bnrun'); if (!wrap || !r.j) return;
+  const { j, req, job } = r;
+  let box = [...wrap.children].find(x => x.dataset.job === job);
+  if (!box) { box = document.createElement('div'); box.dataset.job = job; wrap.appendChild(box); }
   const lines = j.lines || [];
   let i = 0, n = 0, cur = '';
   lines.forEach(l => { const mm = /── \[(\d+)\/(\d+)\] (.+) ──/.exec(l); if (mm) { i = +mm[1]; n = +mm[2]; cur = mm[3]; } });
-  BN.prog = { i, n };
+  r.prog = { i, n };
   const running = j.status === 'running';
   const label = `${serverName(req.iranId)} → ${req.foreignId ? serverName(req.foreignId) : 'this panel host'}`;
   const last = [...lines].reverse().find(l => /^DONE/.test(l)) || '';
@@ -3423,14 +3445,14 @@ function bnRunCard(j, req, job) {
   const old = $('details', box), open = old ? old.open : false, log = $('.logbox', box), stick = !log || log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
   box.innerHTML = `<div class="card bn-runc ${running ? 'on' : j.status === 'ok' ? 'ok' : 'bad'}">
     <div class="bn-rh"><b>${running ? 'Benchmark running' : esc(state)}</b><span data-notr>${esc(label)}</span><span>· ${famName(req.family)}</span>
-      <span class="bn-sp1"></span>${running ? '<button class="btn sm danger" id="bncancel">■ Cancel</button>' : '<button class="btn sm ghost" id="bnclose">✕</button>'}</div>
+      <span class="bn-sp1"></span>${running ? '<button class="btn sm danger" data-cancel>■ Cancel</button>' : '<button class="btn sm ghost" data-close>✕</button>'}</div>
     ${running ? `<div class="bn-prog"><i style="width:${n ? Math.round((i - 0.5) / n * 100) : 3}%"></i></div><div class="bn-now"><span>${n ? `Method ${i} of ${n}` : 'Preparing…'}</span>${cur ? ` · <b data-notr>${esc(cur)}</b>` : ''} <span class="faint">· continues on the server if you leave</span></div>` : `<div class="bn-now">${err ? `<span class="bn-bad" data-notr>${esc(err)}</span>` : last ? `<span data-notr>${esc(last)}</span>` : ''}</div>`}
     <details${open ? ' open' : ''}><summary class="faint">Log</summary><div class="logbox" style="height:200px">${lines.map(l => `<div class="ln ${/ERROR|FAILED/.test(l) ? 'err' : /DONE|best| ok:/.test(l) ? 'ok' : ''}">${esc(l)}</div>`).join('')}</div></details></div>`;
   const lb = $('.logbox', box); if (lb && stick) lb.scrollTop = lb.scrollHeight;
-  const cb = $('#bncancel', box);
+  const cb = $('[data-cancel]', box);
   if (cb) cb.onclick = async () => { cb.disabled = true; try { await api('/jobs/cancel', { ID: job }); toast('Benchmark cancelled — cleaning up'); } catch (e) { alertModal('Cancel', e.message); cb.disabled = false; } };
-  const cl = $('#bnclose', box);
-  if (cl) cl.onclick = () => { box.innerHTML = ''; BN.job = null; BN.req = null; bnLoad(); };
+  const cl = $('[data-close]', box);
+  if (cl) cl.onclick = () => { box.remove(); BN.runs.delete(job); bnLoad(); };
 }
 function applyBenchToTunnel(fd, method) {
   const opts = STATE.tunnels.filter(t => t.serverId === fd.iran && (t.foreignId || '') === (fd.foreign || ''));

@@ -183,7 +183,7 @@ func (s *Server2) guard(kind string, h http.HandlerFunc) http.HandlerFunc {
 					}
 					// the running benchmark /api/bench/active shows this account (a route of
 					// theirs that someone else started): its job can be followed there too
-					if b := s.app.activeBench(); b != nil && b.Job == id {
+					if b := s.app.benchOfJob(id); b != nil {
 						return s.pairVisible(user, admin, b.Req.IranID, b.Req.ForeignID)
 					}
 				}
