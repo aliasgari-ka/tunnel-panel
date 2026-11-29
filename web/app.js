@@ -5410,6 +5410,8 @@ function igpxWire(box) {
 // the list redrew the table and threw them away) until one Apply; each cell has a dot from the
 // agent's own checks and from what the server can really do (paused, no proxy, no WARP …).
 const IGSHORT = { IG: ['📸', 'Instagram'], GOOGLE: ['✨', 'Google'], YTM: ['🎵', 'YT Music'], ADULT: ['🔞', 'Adult'], SPOTIFY: ['🎧', 'Spotify'], SCLOUD: ['☁️', 'SoundCloud'], SNAP: ['👻', 'Snapchat'], CUSTOM: ['🌐', 'My sites'] };
+// a service the short list does not have yet (new ones: ChatGPT, Shazam, …) gets its name, not a crash
+const igShort = (g) => IGSHORT[g] || ['•', IGSV[g] || g];
 const igViaS = (v) => { v = v || ''; if (v === 'proxy') return 'Outbounds · Auto'; if (/^proxy\d+$/.test(v)) return 'Outbound ' + v.slice(5); return { warp: 'WARP', warp6: 'WARP IPv6', ipv6: 'IPv6', direct: 'Direct' }[v] || v || '—'; };
 // [dot class, why] of one service's route on one server: '' = nothing to say (direct, not checked)
 function igCellHealth(s, g, v) {
@@ -5468,7 +5470,7 @@ function igMatrix(box) {
   // the folded services in one cell: only the ones not direct
   const rest = (s) => {
     const x = IGWIDE.filter(g => igMatVal(s, g) !== 'direct' || (IG.pend[s.id] || {})[g]);
-    return x.length ? x.map(g => { const v = igMatVal(s, g), [hc] = igCellHealth(s, g, v); return `<span class="mrest${(IG.pend[s.id] || {})[g] ? ' chg' : ''}" title="${esc(IGSV[g] + ': ' + igViaW(v, s.info))}">${IGSHORT[g][0]} <b class="${igViaC(v)}">${esc(igViaS(v))}</b>${hc === 'bad' || hc === 'warn' ? `<i class="igd ${hc}"></i>` : ''}</span>`; }).join('') : '<span class="faint">all direct</span>';
+    return x.length ? x.map(g => { const v = igMatVal(s, g), [hc] = igCellHealth(s, g, v); return `<span class="mrest${(IG.pend[s.id] || {})[g] ? ' chg' : ''}" title="${esc(IGSV[g] + ': ' + igViaW(v, s.info))}">${igShort(g)[0]} <b class="${igViaC(v)}">${esc(igViaS(v))}</b>${hc === 'bad' || hc === 'warn' ? `<i class="igd ${hc}"></i>` : ''}</span>`; }).join('') : '<span class="faint">all direct</span>';
   };
   const allSel = (g) => {
     const v = IG.allSel[g] || '', pl = v && igAllPlan(L, g, v);
@@ -5485,12 +5487,12 @@ function igMatrix(box) {
   const offTxt = off.length ? `<div class="mdesc"><span>Not in the table (offline or no agent):</span> <span data-notr>${esc(off.map(s => s.name).join(', '))}</span></div>` : '';
   if (phone) {
     box.innerHTML = `<div class="card pad mat mlist">${head}
-      <details class="mall"${Object.values(IG.allSel).some(Boolean) ? ' open' : ''}><summary>Set one service on every server</summary><div class="mrows">${cols.map(g => `<div class="mrow"><span class="ml">${IGSHORT[g][0]} ${esc(IGSV[g])}</span><span class="mv">${allSel(g)}</span></div>`).join('')}</div></details>
-      ${L.map(s => `<div class="msrv${IG.pend[s.id] ? ' chg' : ''}"><div class="mname">${srvDot(s)}<b data-notr>${esc(s.name)}</b> ${igOwner(s)}</div><div class="mrows">${cols.map(g => `<div class="mrow"><span class="ml">${IGSHORT[g][0]} ${esc(IGSV[g])}</span><span class="mv">${cell(s, g)}</span></div>`).join('')}
+      <details class="mall"${Object.values(IG.allSel).some(Boolean) ? ' open' : ''}><summary>Set one service on every server</summary><div class="mrows">${cols.map(g => `<div class="mrow"><span class="ml">${igShort(g)[0]} ${esc(IGSV[g])}</span><span class="mv">${allSel(g)}</span></div>`).join('')}</div></details>
+      ${L.map(s => `<div class="msrv${IG.pend[s.id] ? ' chg' : ''}"><div class="mname">${srvDot(s)}<b data-notr>${esc(s.name)}</b> ${igOwner(s)}</div><div class="mrows">${cols.map(g => `<div class="mrow"><span class="ml">${igShort(g)[0]} ${esc(IGSV[g])}</span><span class="mv">${cell(s, g)}</span></div>`).join('')}
         ${more ? '' : `<div class="mrow"><span class="ml faint">Others</span><span class="mv mrestc">${rest(s)}</span></div>`}</div></div>`).join('')}
       ${offTxt}${bar}</div>`;
   } else {
-    box.innerHTML = `<div class="card pad mat">${head}<div class="mscroll"><table class="mtab"><thead><tr><th class="ms">Server</th>${cols.map(g => `<th title="${esc(IGSV[g])}"><span class="mi">${IGSHORT[g][0]}</span> ${esc(IGSHORT[g][1])}</th>`).join('')}${more ? '' : `<th title="${esc(IGWIDE.map(g => IGSV[g]).join(' · '))}">Others</th>`}</tr></thead><tbody>
+    box.innerHTML = `<div class="card pad mat">${head}<div class="mscroll"><table class="mtab"><thead><tr><th class="ms">Server</th>${cols.map(g => `<th title="${esc(IGSV[g])}"><span class="mi">${igShort(g)[0]}</span> ${esc(igShort(g)[1])}</th>`).join('')}${more ? '' : `<th title="${esc(IGWIDE.map(g => IGSV[g]).join(' · '))}">Others</th>`}</tr></thead><tbody>
       <tr class="mallr"><th class="ms">All servers →</th>${cols.map(g => `<td>${allSel(g)}</td>`).join('')}${more ? '' : '<td></td>'}</tr>
       ${L.map(s => `<tr${IG.pend[s.id] ? ' class="chg"' : ''}><th class="ms">${srvDot(s)}<b data-notr>${esc(s.name)}</b>${isAdmin() && s.owner ? ` <small class="faint" data-notr>${esc(s.owner)}</small>` : ''}</th>${cols.map(g => `<td>${cell(s, g)}</td>`).join('')}${more ? '' : `<td class="mrestc">${rest(s)}</td>`}</tr>`).join('')}</tbody></table></div>
       ${offTxt}${bar}</div>`;
@@ -5516,7 +5518,7 @@ function igMatReview(L, box) {
   P.forEach(x => { const b = by.find(b => b.s === x.s); b ? b.l.push(x) : by.push({ s: x.s, l: [x] }); });
   const warn = (x) => { const [hc, ht] = igCellHealth(x.s, x.g, x.v); return hc === 'bad' ? `<small class="bad">${esc(ht)}</small>` : ''; };
   const m = modal(`<h2>Apply route changes</h2>
-    <div class="igrv">${by.map(b => `<div class="igrv-s"><b data-notr>${esc(b.s.name)}</b>${b.l.map(x => `<div class="igrv-r"><span class="igrv-g">${IGSHORT[x.g][0]} ${esc(IGSV[x.g])}</span><span class="${igViaC(igMatCur(x.s, x.g))}">${esc(igViaS(igMatCur(x.s, x.g)))}</span><span class="faint">→</span><b class="${igViaC(x.v)}">${esc(igViaS(x.v))}</b>${warn(x)}</div>`).join('')}</div>`).join('')}</div>
+    <div class="igrv">${by.map(b => `<div class="igrv-s"><b data-notr>${esc(b.s.name)}</b>${b.l.map(x => `<div class="igrv-r"><span class="igrv-g">${igShort(x.g)[0]} ${esc(IGSV[x.g])}</span><span class="${igViaC(igMatCur(x.s, x.g))}">${esc(igViaS(igMatCur(x.s, x.g)))}</span><span class="faint">→</span><b class="${igViaC(x.v)}">${esc(igViaS(x.v))}</b>${warn(x)}</div>`).join('')}</div>`).join('')}</div>
     <p class="muted" style="font-size:12.5px">Each server's router restarts for a few seconds per change. Afterwards every server is read again and each change is checked against what the agent really uses.</p>
     <div class="actions" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="igrvno">Cancel</button><button class="btn pri" id="igrvgo">Apply</button></div>`, true);
   $('#igrvno', m).onclick = () => m.remove();
