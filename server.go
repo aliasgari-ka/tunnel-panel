@@ -842,6 +842,7 @@ func (s *Server2) servers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user, admin := s.who(r)
+	isNew := false
 	if !admin {
 		if err := s.app.userHostsOK(&in); err != nil {
 			httpErr(w, 400, err.Error())
@@ -863,6 +864,7 @@ func (s *Server2) servers(w http.ResponseWriter, r *http.Request) {
 			return fmt.Errorf("no account %q", in.Owner)
 		}
 		if in.ID == "" {
+			isNew = true
 			in.ID = newID()
 			in.CreatedAt = time.Now().Unix()
 			in.HostKey, in.AgentToken, in.Prepared = "", "", false
@@ -904,6 +906,9 @@ func (s *Server2) servers(w http.ResponseWriter, r *http.Request) {
 	dropHost(in.ID)
 	if srv := s.app.store.Server(in.ID); srv != nil {
 		go s.app.annotateGeo(srv)
+		if isNew {
+			go s.app.ensurePanelKeySoon(srv) // the panel's own SSH key (admin servers only)
+		}
 		// a blank address (IPv6 above all) is read from the server itself as soon as SSH
 		// works — the same as pressing Test connection, without having to
 		var v4, v6 string
