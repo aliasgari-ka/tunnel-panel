@@ -201,7 +201,11 @@ func (a *App) igWarpVia(ctx context.Context, srv *Server, route string) (cc stri
 		if err == nil && got != "" && !igNoMusic(got) {
 			return got, d, true
 		}
-		a.igAutoLog(srv, "IG", "info", fmt.Sprintf("tried WARP through %s: %s", d.Name, igWhyBad(got)))
+		why := igWhyBad(got)
+		if err != nil {
+			why = err.Error()
+		}
+		a.igAutoLog(srv, "IG", "info", fmt.Sprintf("tried WARP through %s: %s", d.Name, why))
 		a.igRun(ctx, srv, []string{"warp-via", "off"}, "", 120, nil)
 		a.igShell(ctx, d, igViaFwdScript("del", srv.IPv4), 60*time.Second)
 		a.igForget(srv.ID)

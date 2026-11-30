@@ -12,6 +12,13 @@ package main
 // to; it is tried again with a growing pause (30 min … 6 h) and taken back once it reads a music
 // country again. A route changed by a person is followed, never fought.
 //
+// Instagram's keyless country alone is not proof of music: on 2026-11-30 NL1 read DE while users
+// said music did not open. Where the server has the Instagram test account, the probe also walks
+// the real music path on the users' route every 30 min (and after every move): a signed-in music
+// search, then one audio file from the CDN host the answer names. A "no" there is a broken exit
+// like a no-music country (the card says "Instagram failing", the ladder moves on); a test that
+// cannot decide (account logged out, no answer) changes nothing.
+//
 // The agent has its own WARP -> proxy fallback for Instagram on warp6 (ig_fallback), but only
 // with at least one WARP on the server: Ger-hertzener (Arshad's, new) had IG=warp6, no WARP (every
 // new account read IR) and no proxy, so Instagram left through the server's own IP, IR, while
@@ -71,6 +78,7 @@ type IgAutoEvent struct {
 // the live result of the last probe of a server (memory only)
 type igAutoLive struct {
 	CC  string // Instagram's country on the users' route ("" = no answer)
+	Mus string // the real music test on the users' route ("ok", "no …", "err …", "none", "" = not run)
 	At  time.Time
 	Bad int // bad probes in a row
 	FB  string
@@ -86,6 +94,25 @@ var igAutoMem = struct {
 var igNoMusicCC = map[string]bool{"IR": true, "CN": true, "KP": true, "SY": true, "CU": true}
 
 func igNoMusic(cc string) bool { return igNoMusicCC[strings.ToUpper(strings.TrimSpace(cc))] }
+
+// igMusicBad: the real music test on the users' route said no (search refused / empty, or the
+// audio file did not come). "err …" (could not decide) and "none" (no test account) are not bad.
+func igMusicBad(m string) bool { return m == "no" || strings.HasPrefix(m, "no ") }
+
+// igMusicWhy: the music test's reason in a few words
+func igMusicWhy(m string) string {
+	w := strings.TrimSpace(strings.TrimPrefix(m, "no"))
+	if w == "" {
+		w = "no music"
+	}
+	return "the music test fails (" + w + ")"
+}
+
+// igProbeGood: Instagram reads a music country on the users' route AND the real music test (where
+// the server has the test account) did not say no
+func igProbeGood(p igProbe) bool {
+	return p.Live != "" && !igNoMusic(p.Live) && !igMusicBad(p.Music)
+}
 
 var igEurope = map[string]bool{"DE": true, "NL": true, "FR": true, "GB": true, "FI": true, "SE": true, "AT": true, "CH": true, "BE": true,
 	"PL": true, "IT": true, "ES": true, "DK": true, "NO": true, "CZ": true, "IE": true, "LU": true, "PT": true, "LT": true, "LV": true, "EE": true}
@@ -119,7 +146,7 @@ func igNoExit(S map[string]string) string {
 // igAutoScript: L = Instagram's country on the users' route (3 tries), F = the agent's own fallback,
 // R = Instagram's route. With scan: O = the server's own IP (relay 12371), P n host cc music = each
 // proxy, W n cc = each WARP (its test port). Credentials stay on the server.
-func igAutoScript(scan bool) string {
+func igAutoScript(scan bool, mus string) string {
 	s := `#igauto
 R=/run/igproxy D=/etc/igproxy
 grep -q "^VER=" /usr/local/bin/igproxy 2>/dev/null || { echo __RC=3; exit 0; }
@@ -131,6 +158,9 @@ else echo "L none"; fi
 echo "F $(head -c 40 "$D/ig_fallback" 2>/dev/null)"
 echo "R $(awk -F= '$1=="IG"{print $2}' "$D/routes" 2>/dev/null)"
 `
+	if mus == "due" || mus == "now" {
+		s += "MUS=" + mus + "\n" + igMusicScript
+	}
 	if scan {
 		s += `d=$(mktemp -d)
 ss -ltn 2>/dev/null | grep -q ':12371 ' && { echo "O $(cc -x socks5h://127.0.0.1:12371)" > "$d/o" & }
@@ -160,6 +190,7 @@ type igExitCC struct {
 
 type igProbe struct {
 	Live, FB, Route string
+	Music           string // the real music test on the users' route ("" = not run)
 	Relay           bool
 	Exits           []igExitCC
 }
@@ -186,6 +217,10 @@ func igParseProbe(lines []string) igProbe {
 		case "R":
 			if len(f) > 1 {
 				p.Route = f[1]
+			}
+		case "M":
+			if len(f) > 1 {
+				p.Music = strings.Join(f[1:], " ")
 			}
 		case "O":
 			if len(f) > 1 {
@@ -348,6 +383,17 @@ func igLiveCC(id string) (string, bool) {
 	return l.CC, true
 }
 
+// igLiveMusic: the panel's last real music test on the users' route (it runs every 30 min)
+func igLiveMusic(id string) (string, bool) {
+	igAutoMem.Lock()
+	defer igAutoMem.Unlock()
+	l := igAutoMem.live[id]
+	if l == nil || l.Mus == "" || time.Since(l.At) > 45*time.Minute {
+		return "", false
+	}
+	return l.Mus, true
+}
+
 // ---- the loop
 
 func (a *App) igAutoLoop() {
@@ -394,7 +440,7 @@ func (a *App) igAutoCheck(ctx context.Context, srv *Server) bool {
 	if inf["ig"] == "" {
 		return false
 	}
-	p, err := a.igAutoProbe(ctx, srv, false)
+	p, err := a.igAutoProbe(ctx, srv, false, "due")
 	if err != nil || !p.Relay {
 		return false // an old agent without the users'-route relay: nothing to measure
 	}
@@ -406,7 +452,7 @@ func (a *App) igAutoCheck(ctx context.Context, srv *Server) bool {
 	if st.Off {
 		return false
 	}
-	good := p.Live != "" && !igNoMusic(p.Live)
+	good := igProbeGood(p)
 
 	// a route nobody here chose: a person (another page, by hand) or the agent's own fallback
 	if (st.Cur != "" && route != st.Cur && route != st.Want) || (st.Cur == "" && st.Pin != "" && route != st.Pin && p.FB != route) {
@@ -457,6 +503,9 @@ func (a *App) igAutoMark(id string, p igProbe, bad int) int {
 		igAutoMem.live[id] = l
 	}
 	l.CC, l.At, l.FB = p.Live, time.Now(), p.FB
+	if p.Music != "" {
+		l.Mus = p.Music
+	}
 	if bad == 0 {
 		l.Bad = 0
 	} else {
@@ -470,6 +519,9 @@ func (a *App) igAutoMark(id string, p igProbe, bad int) int {
 			m[k] = v
 		}
 		m["igcc"] = p.Live
+		if l.Mus != "" {
+			m["igmus"] = l.Mus
+		}
 		m["state"] = igStateOf(m, atoiOr(m["rc"]), "")
 		a.ig.m[id] = igEntry{m, e.at}
 	}
@@ -477,12 +529,17 @@ func (a *App) igAutoMark(id string, p igProbe, bad int) int {
 	return l.Bad
 }
 
-func (a *App) igAutoProbe(ctx context.Context, srv *Server, scan bool) (igProbe, error) {
+// mus: "" = no music test, "due" = the kept result (run again every 30 min or after a route change),
+// "now" = run it now (igmusic.go)
+func (a *App) igAutoProbe(ctx context.Context, srv *Server, scan bool, mus string) (igProbe, error) {
 	tmo := 50 * time.Second
 	if scan {
 		tmo = 90 * time.Second
 	}
-	rc, lines, err := a.igShell(ctx, srv, igAutoScript(scan), tmo)
+	if mus != "" {
+		tmo += 100 * time.Second
+	}
+	rc, lines, err := a.igShell(ctx, srv, igAutoScript(scan, mus), tmo)
 	if rc != 0 {
 		if err == nil {
 			err = fmt.Errorf("the server answered with code %d", rc)
@@ -492,7 +549,14 @@ func (a *App) igAutoProbe(ctx context.Context, srv *Server, scan bool) (igProbe,
 	return igParseProbe(lines), nil
 }
 
-// igAutoRoute sets Instagram's route and reads the users' route again: the live country ("" = no answer).
+// errNoMusic: the exit reads a music country, but the real music test on it says no
+type errNoMusic struct{ m string }
+
+func (e errNoMusic) Error() string { return igMusicWhy(e.m) }
+
+// igAutoRoute sets Instagram's route and reads the users' route again: the live country ("" = no
+// answer). Where the server has the Instagram test account the real music test runs too; its "no"
+// is an errNoMusic (returned with the country), so no caller keeps an exit whose music fails.
 func (a *App) igAutoRoute(ctx context.Context, srv *Server, via string) (string, error) {
 	rc, out := a.igRun(ctx, srv, []string{"route", "IG", via}, "", 180, nil)
 	if rc != 0 {
@@ -505,9 +569,15 @@ func (a *App) igAutoRoute(ctx context.Context, srv *Server, via string) (string,
 		return "", ctx.Err()
 	case <-time.After(5 * time.Second):
 	}
-	p, err := a.igAutoProbe(ctx, srv, false)
+	p, err := a.igAutoProbe(ctx, srv, false, "now")
 	if err != nil {
 		return "", err
+	}
+	if p.Music != "" {
+		a.igAutoMark(srv.ID, igProbe{Live: p.Live, FB: p.FB, Music: p.Music}, 0) // the card shows the new result at once
+	}
+	if p.Live != "" && !igNoMusic(p.Live) && igMusicBad(p.Music) {
+		return p.Live, errNoMusic{p.Music}
 	}
 	return p.Live, nil
 }
@@ -537,6 +607,14 @@ func igWhyBad(live string) string {
 	return "Instagram sees " + live
 }
 
+// igWhyBadP: why a probe of the users' route is bad (Instagram's country, or the music test)
+func igWhyBadP(p igProbe) string {
+	if p.Live != "" && !igNoMusic(p.Live) && igMusicBad(p.Music) {
+		return "Instagram sees " + p.Live + " but " + igMusicWhy(p.Music)
+	}
+	return igWhyBad(p.Live)
+}
+
 // igAutoFix moves Instagram to the best exit that reads a music country now.
 func (a *App) igAutoFix(ctx context.Context, srv *Server, inf map[string]string, route string, p0 igProbe) {
 	st := a.igAutoGet(srv.ID)
@@ -547,11 +625,11 @@ func (a *App) igAutoFix(ctx context.Context, srv *Server, inf map[string]string,
 	if st.Pin != "" {
 		want = st.Pin
 	}
-	why := igWhyBad(p0.Live)
+	why := igWhyBadP(p0)
 	if igIsWarp(route) && inf["warps"] == "0" {
 		why = "no WARP on the server"
 	}
-	p, err := a.igAutoProbe(ctx, srv, true)
+	p, err := a.igAutoProbe(ctx, srv, true, "")
 	if err != nil {
 		return
 	}
@@ -663,7 +741,7 @@ func (a *App) igAutoBack(ctx context.Context, srv *Server, st IgAutoSvc) {
 			retry("no WARP on the server")
 			return
 		}
-		p, err := a.igAutoProbe(ctx, srv, true)
+		p, err := a.igAutoProbe(ctx, srv, true, "")
 		if err != nil {
 			return
 		}
@@ -742,7 +820,7 @@ func (a *App) igBorrowProxy(ctx context.Context, srv *Server) string {
 				continue
 			}
 			a.igForget(srv.ID)
-			p, err := a.igAutoProbe(ctx, srv, true)
+			p, err := a.igAutoProbe(ctx, srv, true, "")
 			if err != nil {
 				return ""
 			}

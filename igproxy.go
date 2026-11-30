@@ -262,6 +262,8 @@ func igStateOf(S map[string]string, rc int, text string) string {
 		st = "IGFAIL"
 	case ig && igNoMusic(S["igcc"]):
 		st = "IGIR"
+	case ig && igMusicBad(S["igmus"]):
+		st = "IGFAIL" // a music country, but the real music test on the users' route fails (igmusic.go)
 	case ig && igNoExit(S) != "":
 		st = "NOEXIT"
 	case ig && S["guard"] == "DOWN":
@@ -308,6 +310,11 @@ func (a *App) igInfo(ctx context.Context, srv *Server) map[string]string {
 	// the panel's own reading of Instagram's country is fresher than the agent's (every 10 min)
 	if cc, ok := igLiveCC(srv.ID); ok && inf["ig"] != "" && inf["igcc"] != cc {
 		inf["igcc"] = cc
+		inf["state"] = igStateOf(inf, rc, out)
+	}
+	// … and so is its real music test (every 30 min, where the server has the test account)
+	if m, ok := igLiveMusic(srv.ID); ok && inf["ig"] != "" && inf["igmus"] != m {
+		inf["igmus"] = m
 		inf["state"] = igStateOf(inf, rc, out)
 	}
 	a.ig.mu.Lock()
