@@ -568,11 +568,11 @@ func (s *Server2) igSitesAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	var list []*Server
 	if in.Srv == "all" {
-		list = s.igServersOf(user, admin, in.View)
-	} else if x, err := s.igServer(user, admin, in.Srv); err == nil {
+		list = s.igServersOfW(user, admin, in.View)
+	} else if x, err := s.igServerW(user, admin, in.Srv); err == nil {
 		list = []*Server{x}
 	} else {
-		httpErr(w, 400, err.Error())
+		igErr(w, 400, err)
 		return
 	}
 	type res struct {
@@ -658,9 +658,9 @@ func (s *Server2) igSitesDel(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 400, err.Error())
 		return
 	}
-	x, err := s.igServer(user, admin, in.ID)
+	x, err := s.igServerW(user, admin, in.ID)
 	if err != nil {
-		httpErr(w, 400, err.Error())
+		igErr(w, 400, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)

@@ -220,9 +220,9 @@ func (s *Server2) igRoutesApply(w http.ResponseWriter, r *http.Request) {
 			httpErr(w, 400, "bad change: "+c.Svc+" "+c.Via)
 			return
 		}
-		srv, err := s.igServer(user, admin, c.Srv)
+		srv, err := s.igServerW(user, admin, c.Srv)
 		if err != nil {
-			httpErr(w, 400, err.Error())
+			igErr(w, 400, err)
 			return
 		}
 		if gemHomeRouteBad(srv, c.Svc, c.Via) {

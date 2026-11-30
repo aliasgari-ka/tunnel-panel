@@ -75,6 +75,9 @@ type igServerView struct {
 	Country string            `json:"country,omitempty"`
 	Info    map[string]string `json:"info"`
 	Auto    *igAutoView       `json:"auto,omitempty"` // the automatic repair (igauto.go)
+	// ReadOnly: the machine is shared with the panel owner; this account only looks (igshared.go)
+	ReadOnly    bool   `json:"readOnly,omitempty"`
+	ReadOnlyWhy string `json:"readOnlyWhy,omitempty"`
 }
 
 func (s *Server2) igServers(w http.ResponseWriter, r *http.Request) {
@@ -87,7 +90,11 @@ func (s *Server2) igServers(w http.ResponseWriter, r *http.Request) {
 		if host == "" {
 			host = x.IPv6
 		}
-		out = append(out, igServerView{x.ID, x.Owner, x.Name, host, x.Country, igWithOuts(x.ID, infos[x.ID]), s.app.igAutoViewOf(x.ID)})
+		v := igServerView{ID: x.ID, Owner: x.Owner, Name: x.Name, Host: host, Country: x.Country, Info: igWithOuts(x.ID, infos[x.ID]), Auto: s.app.igAutoViewOf(x.ID)}
+		if s.igReadOnly(admin, x) {
+			v.ReadOnly, v.ReadOnlyWhy = true, igSharedMsg
+		}
+		out = append(out, v)
 	}
 	// servers that could join: foreign servers of this account not on the page yet
 	type cand struct {
@@ -146,15 +153,20 @@ func (s *Server2) igAction(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 400, err.Error())
 		return
 	}
-	tl, err := s.igTargets(user, admin, p["srv"], igStr(p["view"]))
+	act := igStr(p["action"])
+	// a machine shared with the panel owner: only the actions that look (igshared.go)
+	targets := s.igTargetsW
+	if igReadActs[act] {
+		targets = s.igTargets
+	}
+	tl, err := targets(user, admin, p["srv"], igStr(p["view"]))
 	if err == nil && len(tl) == 0 {
 		err = errors.New("no servers")
 	}
 	if err != nil {
-		httpErr(w, 400, err.Error())
+		igErr(w, 400, err)
 		return
 	}
-	act := igStr(p["action"])
 	// several servers (all in view, or a list): one verdict line per server and the run is kept
 	_, list := p["srv"].([]any)
 	multi := list || igStr(p["srv"]) == "all" || len(tl) > 1
@@ -323,6 +335,10 @@ func (s *Server2) igEnable(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 404, "server not found")
 		return
 	}
+	if s.igReadOnly(admin, x) {
+		igErr(w, 403, errIGShared)
+		return
+	}
 	if in.On && x.Role != "foreign" { // the page never offers one; the API took it ("" = iran)
 		httpErr(w, 400, "IG Routing runs on foreign servers only")
 		return
@@ -402,9 +418,9 @@ func (s *Server2) igCopy(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 400, "bad parts")
 		return
 	}
-	all, err := s.igTargets(user, admin, p["to"], igStr(p["view"]))
+	all, err := s.igTargetsW(user, admin, p["to"], igStr(p["view"]))
 	if err != nil {
-		httpErr(w, 400, err.Error())
+		igErr(w, 400, err)
 		return
 	}
 	var tl []*Server
@@ -515,9 +531,9 @@ func (s *Server2) igRestore(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 400, "bad request")
 		return
 	}
-	x, err := s.igServer(user, admin, in.Srv)
+	x, err := s.igServerW(user, admin, in.Srv)
 	if err != nil {
-		httpErr(w, 400, err.Error())
+		igErr(w, 400, err)
 		return
 	}
 	if !admin {

@@ -3565,7 +3565,18 @@ const igViaW = (v, i) => { v = v || ''; if (v === 'proxy') return 'Outbounds · 
 // every place that puts them into HTML escapes them; the class comes from a fixed list only
 const igViaC = (v) => { const k = String(v || '').replace(/\d+$/, ''); return ['proxy', 'warp', 'ipv', 'direct'].includes(k) ? 'v-' + k : k ? '' : 'v-direct'; };
 const igChk = (v) => v === 'OK' ? '<i class="igd ok"></i>works' : v === 'FAIL' ? '<i class="igd bad"></i>fail' : '<i class="igd"></i>—';
-const igOwner = (s) => isAdmin() && s.owner ? `<span class="chip">👤 ${nm(s.owner)}</span>` : '';
+const igOwner = (s) => (isAdmin() && s.owner ? `<span class="chip">👤 ${nm(s.owner)}</span>` : '') + igROChip(s);
+// a machine shared with the panel owner (igshared.go): this account only looks at its IG Routing
+const igROMsg = () => L('This server is shared with the panel owner; only the owner can change its routing.', 'این سرور با مدیر پنل مشترک است؛ فقط مدیر می‌تواند مسیرهای آن را تغییر دهد.');
+const igROWhy = () => L('shared with the panel owner', 'مشترک با مدیر پنل');
+const igROChip = (s) => s.readOnly ? `<span class="chip igro" title="${esc(igROMsg())}" data-notr>🔒 ${L('view only', 'فقط مشاهده')}</span>` : '';
+// the controls of a read-only server: everything that changes it is off (looking, tabs and Back stay)
+function igLockRO(root) {
+  $$('button, select, input, textarea', root).forEach(x => {
+    if (x.disabled || x.closest('.igtabs, .topbar, [data-roskip], .mclose') || x.matches('[data-t], [data-igto], #igback, #igre, input[type=search], input.search, #igq')) return;
+    x.disabled = true; x.title = igROMsg();
+  });
+}
 const igList = () => ((IG.data && IG.data.servers) || []).filter(s => shownOwner(s.owner));
 const igView = () => isAdmin() ? (STATE.ownerFilter || '') : '';
 const igS = (p) => Object.assign({ srv: IG.cur.id }, p);
@@ -4048,7 +4059,8 @@ function igDetail(w) {
     i.paused === 'YES' ? null : { label: 'Pause (everything direct)', attr: 'data-ia="pause"' },
     { label: 'Take off this page', attr: 'data-ia="remove"', danger: true }, { label: 'Uninstall igproxy from the server', attr: 'data-ia="uninstall"', danger: true }]);
   if (IG.tab === 'server') IG.tab = 'routes';
-  w.innerHTML = topbar(s.name, s.host, `<button class="btn" id="igback">← All servers</button><button class="btn" id="igre">↻</button>${agentMenu}`);
+  w.innerHTML = topbar(s.name, s.host, `<button class="btn" id="igback">← All servers</button><button class="btn" id="igre">↻</button>${s.readOnly ? '' : agentMenu}`);
+  if (s.readOnly) w.insertAdjacentHTML('beforeend', `<div class="mwarn igro-note" data-notr>🔒 ${esc(igROMsg())}</div>`);
   $$('.topbar h1, .topbar p', w).forEach(x => x.setAttribute('data-notr', '')); // the server's own name and address
   $('#igback', w).onclick = () => { IG.cur = null; igRender(); };
   $('#igre', w).onclick = () => igRefreshAfter({ srv: s.id });
@@ -4071,9 +4083,16 @@ function igDetail(w) {
     $('#igtab').innerHTML = `<div class="card empty"><div class="big">${i.state === 'OFFLINE' ? '📡' : '📦'}</div><h3>${esc((IGST[i.state] || [i.state])[0])}</h3>
       <p class="muted">${i.state === 'OFFLINE' ? 'The panel can\'t reach this server right now.' : 'This part works once the agent is installed.'}</p>${i.state === 'OFFLINE' ? '' : `<button class="btn pri" id="igdep">Install / update agent</button>`}</div>`;
     $('#igdep') && ($('#igdep').onclick = () => igAct(igS({ action: 'deploy' })));
+    if (s.readOnly) igLockRO(w);
     return;
   }
   (IGTAB[IG.tab] || IGTAB.routes)();
+  if (s.readOnly) {
+    // the tabs draw again after their own loads: lock what they add too, while this page is open
+    igLockRO(w);
+    const mo = new MutationObserver(() => { if (!w.isConnected || IG.cur !== s) { mo.disconnect(); return; } igLockRO(w); });
+    mo.observe(w, { childList: true, subtree: true });
+  }
 }
 // ---- the server's status card: is it OK, where Instagram and Google leave and do they work,
 // how busy it is. Problems come first with their fix; the router's internals sit under "Details".
@@ -5450,7 +5469,8 @@ const igPendList = (L) => L.flatMap(s => Object.entries((IG.pend || {})[s.id] ||
 function igAllPlan(L, g, v) {
   const ch = [], same = [], skip = [];
   L.forEach(s => {
-    if (!igMatOpts(s, g, '').includes(v)) skip.push([s, /^proxy\d+$/.test(v) ? `has ${+s.info.proxies || 0} proxies` : 'not possible here']);
+    if (s.readOnly) skip.push([s, igROWhy()]);
+    else if (!igMatOpts(s, g, '').includes(v)) skip.push([s, /^proxy\d+$/.test(v) ? `has ${+s.info.proxies || 0} proxies` : 'not possible here']);
     else if (igMatCur(s, g) === v) same.push(s); else ch.push(s);
   });
   return { ch, same, skip };
@@ -5476,7 +5496,7 @@ function igMatrix(box) {
   const cell = (s, g) => {
     const v = igMatVal(s, g), cur = igMatCur(s, g), chg = v !== cur, [hc, ht] = igCellHealth(s, g, v);
     const tip = (chg ? `now: ${igViaW(cur, s.info)} → after Apply: ${igViaW(v, s.info)}` : igViaW(v, s.info)) + (ht ? ' · ' + ht : '');
-    return `<label class="mc ${igViaC(v)}${v === 'direct' && !chg ? ' q' : ''}${chg ? ' chg' : ''}" title="${esc(tip)}"><i class="igd ${chg ? 'pend' : hc}"></i><span class="mw">${esc(igCellW(v))}</span><select data-s="${esc(s.id)}" data-g="${g}" aria-label="${esc(IGSV[g] + ' · ' + s.name)}">${igMatOpts(s, g, cur).map(o => `<option value="${o}"${o === v ? ' selected' : ''}>${esc(igViaS(o))}</option>`).join('')}</select></label>`;
+    return `<label class="mc ${igViaC(v)}${v === 'direct' && !chg ? ' q' : ''}${chg ? ' chg' : ''}" title="${esc(tip)}"><i class="igd ${chg ? 'pend' : hc}"></i><span class="mw">${esc(igCellW(v))}</span><select data-s="${esc(s.id)}" data-g="${g}"${s.readOnly ? ' disabled title="' + esc(igROMsg()) + '"' : ''} aria-label="${esc(IGSV[g] + ' · ' + s.name)}">${igMatOpts(s, g, cur).map(o => `<option value="${o}"${o === v ? ' selected' : ''}>${esc(igViaS(o))}</option>`).join('')}</select></label>`;
   };
   // the folded services in one cell: only the ones not direct
   const rest = (s) => {
@@ -5510,7 +5530,7 @@ function igMatrix(box) {
     const ghead = more && shown.length > 1 ? `<tr class="mgh"><th class="ms"></th>${shown.map(([c, k], n) => `<th colspan="${k.length}"${n ? ' class="g0"' : ''}><span data-notr>${esc(catName(c))}</span></th>`).join('')}</tr>` : '';
     box.innerHTML = `<div class="card pad mat">${head}<div class="mscroll"><table class="mtab"><thead>${ghead}<tr><th class="ms">Server</th>${cols.map(g => `<th${gc(g)} title="${esc(IGSV[g])}"><span class="msv">${svIco(g)}<span>${esc(svName(g))}</span></span></th>`).join('')}${more ? '' : `<th title="${esc(IGWIDE.map(g => IGSV[g]).join(' · '))}">Others</th>`}</tr></thead><tbody>
       <tr class="mallr"><th class="ms">All servers →</th>${cols.map(g => `<td${gc(g)}>${allSel(g)}</td>`).join('')}${more ? '' : '<td></td>'}</tr>
-      ${L.map(s => `<tr${IG.pend[s.id] ? ' class="chg"' : ''}><th class="ms">${srvDot(s)}<b data-notr>${esc(s.name)}</b>${isAdmin() && s.owner ? ` <small class="faint" data-notr>${esc(s.owner)}</small>` : ''}</th>${cols.map(g => `<td${gc(g)}>${cell(s, g)}</td>`).join('')}${more ? '' : `<td class="mrestc">${rest(s)}</td>`}</tr>`).join('')}</tbody></table></div>
+      ${L.map(s => `<tr${IG.pend[s.id] ? ' class="chg"' : ''}><th class="ms">${srvDot(s)}<b data-notr>${esc(s.name)}</b>${isAdmin() && s.owner ? ` <small class="faint" data-notr>${esc(s.owner)}</small>` : ''}${igROChip(s)}</th>${cols.map(g => `<td${gc(g)}>${cell(s, g)}</td>`).join('')}${more ? '' : `<td class="mrestc">${rest(s)}</td>`}</tr>`).join('')}</tbody></table></div>
       ${offTxt}${bar}</div>`;
   }
   // a redraw keeps the page's scroll and the table's own sideways scroll
@@ -5687,13 +5707,14 @@ async function igBulkRun(b) {
   const L = igList(), r = (IG.runs || {})[b.act];
   if (r && r.status === 'running') return igResults(r.job, b.name, { stored: r });
   if (!b.change) return igActRes(Object.assign({ srv: 'all', action: b.act }, b.p || {}), b.name);
-  const live = L.filter(s => s.info.ig), on = [], st = (s) => (IGST[s.info.state] || [s.info.state])[0];
-  let left = b.id === 'deploy' ? [] : L.filter(s => !s.info.ig).map(s => [s, st(s)]), text = '', extra = {};
+  const ro = L.filter(s => s.readOnly), W = L.filter(s => !s.readOnly);
+  const live = W.filter(s => s.info.ig), on = [], st = (s) => (IGST[s.info.state] || [s.info.state])[0];
+  let left = ro.map(s => [s, igROWhy()]).concat(b.id === 'deploy' ? [] : W.filter(s => !s.info.ig).map(s => [s, st(s)])), text = '', extra = {};
   if (b.id === 'rotate') {
     live.forEach(s => /^warp/.test(s.info.google || '') ? on.push({ id: s.id, name: s.name, note: igSet(s.info.gact) ? 'WARP ' + s.info.gact : '' }) : left.push([s, 'Google is not on WARP here']));
     text = 'Gemini chats open on the old IPs are cut and reconnect on the new one. Servers where Google is not on WARP are left as they are.';
   } else if (b.id === 'deploy') {
-    L.forEach(s => ['UPDATE', 'NOAGENT'].includes(s.info.state) || s.info.outdated === '1' ? on.push({ id: s.id, name: s.name, note: s.info.sum || '' }) : left.push([s, s.info.ig ? 'runs the current agent' : st(s)]));
+    W.forEach(s => ['UPDATE', 'NOAGENT'].includes(s.info.state) || s.info.outdated === '1' ? on.push({ id: s.id, name: s.name, note: s.info.sum || '' }) : left.push([s, s.info.ig ? 'runs the current agent' : st(s)]));
     text = 'Each server routes everything direct for a few seconds; settings and WARPs are kept.'; extra = { old: 1 };
   } else if (b.id === 'fix') {
     live.forEach(s => igPanelBad(s) ? on.push({ id: s.id, name: s.name, note: 'x-ui ' + (s.info.panel || '') }) : left.push([s, s.info.panel === 'OK' ? 'its panel passes Google' : 'no x-ui panel']));
@@ -5711,7 +5732,7 @@ async function igBackup(box) {
    <div class="card pad sec"><h3>Copy settings from one server to others</h3><div class="ff">
     <label class="f">From<select id="igcf" class="inp">${opts}</select></label>
     <label class="f" style="grid-column:span 2">What<select id="igcp" class="inp"><option value="routes proxies ig tg opts">Everything: routes, sites, proxies, test account + Gemini key, Telegram, settings</option><option value="routes">Routes + sites only</option><option value="proxies">Proxies only</option><option value="routes proxies">Routes + sites + proxies</option><option value="opts">WARP settings only</option></select></label></div>
-    <div style="margin:12px 0" id="igct">${L.map(s => `<label class="f row" style="display:inline-flex;margin-inline-end:14px"><input type="checkbox" value="${esc(s.id)}" checked> ${nm(s.name + (isAdmin() && s.owner ? ' (' + s.owner + ')' : ''))}</label>`).join('')}</div>
+    <div style="margin:12px 0" id="igct">${L.map(s => `<label class="f row" style="display:inline-flex;margin-inline-end:14px"><input type="checkbox" value="${esc(s.id)}"${s.readOnly ? ` disabled title="${esc(igROMsg())}"` : " checked"}> ${nm(s.name + (isAdmin() && s.owner ? ' (' + s.owner + ')' : ''))}</label>`).join('')}</div>
     <button class="btn pri" id="igcgo">Copy to the ticked servers</button></div>
    <div class="card pad sec"><h3>Backup</h3><p class="muted">Routes, sites, proxies, test account, Telegram and settings of each server (the last 10 per server). Each account's backups are its own.</p>
     <button class="btn pri" id="igbgo">Back up every server now</button>

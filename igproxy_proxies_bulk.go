@@ -245,9 +245,9 @@ func (s *Server2) igProxyBulk(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 400, err.Error())
 		return
 	}
-	x, err := s.igServer(user, admin, igStr(p["srv"]))
+	x, err := s.igServerW(user, admin, igStr(p["srv"]))
 	if err != nil {
-		httpErr(w, 404, err.Error())
+		igErr(w, 404, err)
 		return
 	}
 	if igStr(p["do"]) != "del" {
