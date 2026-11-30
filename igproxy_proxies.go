@@ -458,12 +458,12 @@ func (s *Server2) igProxyAdd(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 400, err.Error())
 		return
 	}
-	tl, err := s.igTargets(user, admin, p["srv"], igStr(p["view"]))
+	tl, err := s.igTargetsW(user, admin, p["srv"], igStr(p["view"]))
 	if err == nil && len(tl) == 0 {
 		err = errors.New("no servers")
 	}
 	if err != nil {
-		httpErr(w, 400, err.Error())
+		igErr(w, 400, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Minute)
@@ -528,9 +528,9 @@ func (s *Server2) igProxyCmd(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 400, err.Error())
 		return
 	}
-	x, err := s.igServer(user, admin, igStr(p["srv"]))
+	x, err := s.igServerW(user, admin, igStr(p["srv"]))
 	if err != nil {
-		httpErr(w, 404, err.Error())
+		igErr(w, 404, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Minute)

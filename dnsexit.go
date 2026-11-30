@@ -266,8 +266,11 @@ func (s *Server2) igDNS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	x, err := s.igServer(user, admin, in.ID)
+	if err == nil && (in.Fix || in.Undo) && s.igReadOnly(admin, x) {
+		err = errIGShared
+	}
 	if err != nil {
-		httpErr(w, 404, err.Error())
+		igErr(w, 404, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 110*time.Second)

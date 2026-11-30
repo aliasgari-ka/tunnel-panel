@@ -125,8 +125,10 @@ func (a *App) igAgentAutoPass() {
 	var list []*Server
 	var u IgAgentUpd
 	a.store.View(func(st *State) {
-		for _, x := range st.Servers {
-			if x.Igproxy {
+		// one entry per machine (igtwin.go), and never a machine through another account's
+		// entry for one the admin also lists (igshared.go)
+		for _, x := range igDrivers(st.Servers) {
+			if !igSharedLocked(st, x) {
 				c := *x
 				list = append(list, &c)
 			}

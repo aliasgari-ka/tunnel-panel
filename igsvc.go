@@ -617,7 +617,7 @@ func (s *Server2) igSvcSet(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 400, err.Error())
 		return
 	}
-	x, err := s.igServer(user, admin, in.ID)
+	x, err := s.igServerW(user, admin, in.ID)
 	if err == nil && len(in.Set) == 0 {
 		err = errors.New("nothing to change")
 	}
@@ -644,7 +644,7 @@ func (s *Server2) igSvcSet(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
-		httpErr(w, 400, err.Error())
+		igErr(w, 400, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 200*time.Second)

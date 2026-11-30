@@ -200,12 +200,12 @@ func (s *Server2) igOutParse(w http.ResponseWriter, r *http.Request) {
 // igOutAdd: POST {srv, view, text}. The text may hold links, proxies, JSON and subscription URLs.
 func (s *Server2) igOutAdd(w http.ResponseWriter, r *http.Request, p map[string]any) {
 	user, admin := s.who(r)
-	tl, err := s.igTargets(user, admin, p["srv"], igStr(p["view"]))
+	tl, err := s.igTargetsW(user, admin, p["srv"], igStr(p["view"]))
 	if err == nil && len(tl) == 0 {
 		err = errors.New("no servers")
 	}
 	if err != nil {
-		httpErr(w, 400, err.Error())
+		igErr(w, 400, err)
 		return
 	}
 	pctx, pcancel := context.WithTimeout(r.Context(), 40*time.Second)
@@ -387,7 +387,8 @@ func (a *App) igSubRefresh(ctx context.Context, id string) (*IgSub, []igOutSrvRe
 		}
 		for _, sid := range sub.Servers {
 			for _, x := range st.Servers {
-				if x.ID == sid && x.Igproxy {
+				// another account's subscription never writes to a machine it shares with the admin
+				if x.ID == sid && x.Igproxy && (ownerIsAdminLocked(st, sub.Owner) || !igSharedLocked(st, x)) {
 					tl = append(tl, x)
 				}
 			}

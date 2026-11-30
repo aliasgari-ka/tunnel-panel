@@ -222,12 +222,12 @@ func (s *Server2) igOptsSave(w http.ResponseWriter, r *http.Request) {
 		}
 		set[k] = val
 	}
-	tl, err := s.igTargets(user, admin, p["srv"], igStr(p["view"]))
+	tl, err := s.igTargetsW(user, admin, p["srv"], igStr(p["view"]))
 	if err == nil && len(tl) == 0 {
 		err = errors.New("no servers")
 	}
 	if err != nil {
-		httpErr(w, 400, err.Error())
+		igErr(w, 400, err)
 		return
 	}
 	if _, a := set["minwarps"]; a {

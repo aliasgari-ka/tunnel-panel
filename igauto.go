@@ -904,7 +904,7 @@ func (s *Server2) igAutoSet(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, 400, err.Error())
 		return
 	}
-	x, err := s.igServer(user, admin, in.ID)
+	x, err := s.igServerW(user, admin, in.ID)
 	if err == nil && in.Svc == "WARP" {
 		// the WARP pool: auto (the panel sizes it) or by hand
 		if in.Mode != "auto" && in.Mode != "off" {
@@ -937,7 +937,7 @@ func (s *Server2) igAutoSet(w http.ResponseWriter, r *http.Request) {
 		err = errors.New("mode is auto, pin or off")
 	}
 	if err != nil {
-		httpErr(w, 400, err.Error())
+		igErr(w, 400, err)
 		return
 	}
 	if in.Mode == "pin" {
