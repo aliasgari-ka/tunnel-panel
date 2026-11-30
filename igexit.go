@@ -287,17 +287,21 @@ y(){ local r c d g fl=- i k
 // igExV6Sh: v6 <SVC> -> ok | no | - (not on warp6, or no WARP test port found). Every WARP that may
 // carry the service must pass: the balancer can pick any of them. A failed one is asked again once
 // (a tunnel that just came up).
+// A WARP the agent keeps out of its pool (/run/igproxy/wout_N: its outbound is "bad-warpN" in the
+// running router, no balancer picks it and its test port leads nowhere) carries no user and is not
+// asked: usa-kharej, 2026-11-30 - WARP 2 out for its exit IP, WARP 1 fine, and Google sat on the
+// France relay for 10 hours as "WARP IPv6 passes no IPv6".
 const igExV6Sh = `v6(){
   [ "$(awk -F= -v s="$1" '$1==s{print $2}' /etc/igproxy/routes 2>/dev/null)" = warp6 ] || { echo -; return; }
   local b=wb p n=0 ok=0 i; [ "$1" = GOOGLE ] && b=gb
-  for p in $(python3 -c 'import json,sys
+  for p in $(python3 -c 'import json,sys,os
 c=json.load(open("/etc/igproxy/config.json")); r=c.get("routing",{})
 sel=[x for B in r.get("balancers",[]) if B.get("tag")==sys.argv[1] for x in B.get("selector",[])]
 ins={x["outboundTag"]:x["inboundTag"][0] for x in r.get("rules",[]) if x.get("outboundTag") and len(x.get("inboundTag") or [])==1 and str(x["inboundTag"][0]).startswith("wtest")}
 port={i.get("tag"):i.get("port") for i in c.get("inbounds",[])}
 for o in c.get("outbounds",[]):
   t=o.get("tag","")
-  if t.startswith("warp") and any(t.startswith(s) for s in sel) and ins.get(t) in port: print(port[ins[t]])' "$b" 2>/dev/null); do
+  if t.startswith("warp") and any(t.startswith(s) for s in sel) and ins.get(t) in port and not os.path.exists("/run/igproxy/wout_"+t[4:]): print(port[ins[t]])' "$b" 2>/dev/null); do
     n=$((n+1))
     for i in 1 2; do
       curl -s -m 10 -x "socks5://127.0.0.1:$p" 'https://[2606:4700:4700::1111]/cdn-cgi/trace' 2>/dev/null | grep -q '^ip=.*:' && { ok=$((ok+1)); break; }
