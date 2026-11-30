@@ -265,6 +265,10 @@ func (s *Server2) igAction(w http.ResponseWriter, r *http.Request) {
 					s.app.wpHold(x.ID) // a person sized it: the automatic pool waits a day
 				case rc == 0 && act == "route":
 					s.app.wpKick(x.ID)
+				case rc == 0 && act == "warp_use":
+					if n := igWarpUseNote(s.app.igInfo(ctx, x)); n != "" {
+						out(n)
+					}
 				}
 				if rc != 0 {
 					ok = false
