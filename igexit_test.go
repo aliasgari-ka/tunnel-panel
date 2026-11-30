@@ -679,3 +679,14 @@ func TestIgExFlap(t *testing.T) {
 		t.Fatal("never went back: no flap")
 	}
 }
+
+// A WARP the agent keeps out of its pool carries no user: the IPv6 probe must not ask it.
+func TestIgExV6SkipsOutOfPool(t *testing.T) {
+	sc := igExScript([]string{"GOOGLE"}, gemRelayPort)
+	if !strings.Contains(sc, `not os.path.exists("/run/igproxy/wout_"+t[4:])`) {
+		t.Fatal("the IPv6 probe also asks WARPs that are out of the pool")
+	}
+	if strings.Contains(igExScript([]string{"GOOGLE"}, gemRelayPort+1), "wout_") {
+		t.Fatal("the probe belongs to the users' relay only")
+	}
+}
