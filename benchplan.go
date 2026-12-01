@@ -64,6 +64,10 @@ func benchPlanLocked(st *State, iran, foreign, fam string, all bool) BenchPlan {
 			p.Left = append(p.Left, BenchLeft{m.ID, m.Title, benchOptIn})
 			continue
 		}
+		if why := tpkARMRouteLocked(st, m, iran, foreign); why != "" && !all {
+			p.Left = append(p.Left, BenchLeft{m.ID, m.Title, why + " — " + benchOptIn})
+			continue
+		}
 		if skip[m.ID+"|"+fam] {
 			if !all {
 				p.Left = append(p.Left, BenchLeft{m.ID, m.Title, benchRouteOff})

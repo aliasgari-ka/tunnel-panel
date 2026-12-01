@@ -128,6 +128,17 @@ function methodMissing(m, t) {
   const lost = [...new Set(arches)].map(a => (STATE.helperLost || {})[m.helper + '-' + a]).filter(x => x !== undefined);
   return lost.length ? (lost[0] || m.helper + ' is missing on the panel') : '';
 }
+// TP Tunnel's core is an x86-only binary: on an ARM server it runs under an emulator (qemu) and
+// takes most of a core. The panel never adds it there by itself (tpkARMWhy in hscost.go); a
+// hand choice still runs, with this warning next to it ("" = no warning).
+function methodEmuWarn(m, t) {
+  if (!m || (m.id !== 'tpk' && m.id !== 'tpk_rev') || !t) return '';
+  const ir = serverById(t.serverId), fg = t.foreignId ? serverById(t.foreignId) : { name: 'this panel host', arch: STATE.hostArch };
+  const s = [ir, fg].find(x => x && archOf(x.arch) === 'arm64');
+  if (!s) return '';
+  return L(`runs under an emulator here (${s.name} is ARM) and fills the CPU — the panel never adds it by itself on this route; picked by hand it still runs`,
+    `اینجا زیر شبیه‌ساز اجرا می‌شود (${s.name} پردازنده ARM دارد) و پردازنده را پر می‌کند — پنل خودش آن را روی این مسیر اضافه نمی‌کند؛ اگر دستی انتخابش کنید باز هم اجرا می‌شود`);
+}
 const serverById = (id) => STATE.servers.find(s => s.id === id) || (STATE.shared || []).find(s => s.id === id);
 // the tunnel's own servers when they're shared ones (the pickers list only the user's servers)
 const sharedOpts = (role, cur) => (STATE.shared || []).filter(s => s.id === cur && (s.role || 'iran') === role).map(s => `<option value="${s.id}" selected>${esc(serverLabel(s))} · shared</option>`).join('');
@@ -2379,7 +2390,12 @@ function hsRows(t) {
   };
   const na = (i) => !ok[i] && v.cause && v.cause[i] && v.cause[i].code === 'proto_filter';
   return `<div class="hsl">${v.paths.map((p, i) =>
-    `<div class="${ok[i] ? 'ok' : na(i) ? 'na' : 'bad'}${i === v.active ? ' cur' : ''}"><span class="hi">${ok[i] ? '✓' : na(i) ? '⛔' : '✕'}</span><span class="hm"><span class="hn">${esc(p)}${i === v.pin ? ' <span class="faint">📌 chosen</span>' : ''}</span>${q(i)}</span>${i === v.active ? '<b class="hu">← users</b>' : (ok[i] && v.keys ? `<button type="button" class="btn sm ghost" data-hspin="${esc(v.keys[i])}" title="move the users here now — open connections finish where they are, nobody is cut">use</button>` : '')}${hsRowMenu(v, ok, i)}</div>`).join('')}</div>`;
+    `<div class="${ok[i] ? 'ok' : na(i) ? 'na' : 'bad'}${i === v.active ? ' cur' : ''}"><span class="hi">${ok[i] ? '✓' : na(i) ? '⛔' : '✕'}</span><span class="hm"><span class="hn">${esc(p)}${i === v.pin ? ' <span class="faint">📌 chosen</span>' : ''}</span>${q(i)}${hsEmuHtml(t, v.keys && v.keys[i])}</span>${i === v.active ? '<b class="hu">← users</b>' : (ok[i] && v.keys ? `<button type="button" class="btn sm ghost" data-hspin="${esc(v.keys[i])}" title="move the users here now — open connections finish where they are, nobody is cut">use</button>` : '')}${hsRowMenu(v, ok, i)}</div>`).join('')}</div>`;
+}
+// a TP path on an ARM server: the emulator warning (methodEmuWarn)
+function hsEmuHtml(t, key) {
+  const w = key ? methodEmuWarn(STATE.methods.find(x => x.id === key.split('|')[0]), t) : '';
+  return w ? `<span class="hw emu" data-notr title="${esc(w)}">⚠ ${esc(w)}</span>` : '';
 }
 // what a standby path's cores burn while the users are elsewhere (the hourly standby check):
 // shown from 10 % of a core, so an expensive standby is seen before it slows the server down
@@ -2626,7 +2642,7 @@ function manageTunnel(t) {
   const pick = () => { const [mid, fam] = selEl.value.split('|'); return { mid, fam, x: STATE.methods.find(y => y.id === mid) }; };
   // the family switch fills the list with that family's methods (keeping the method when it exists there too)
   const fill = (fam, want) => {
-    selEl.innerHTML = groupedOptions(choices.filter(c => c.fam === fam).map(c => c.m), x => { const v = `${x.id}|${fam}`; return `<option value="${v}"${x.id === want ? ' selected' : ''}>${esc(x.title)} · ${esc(x.encrypt)}${methodMissing(x, t) ? ' ⚠ core missing' : ''}${x.id === t.active && fam === t.family ? ' ✓ running' : ''}</option>`; });
+    selEl.innerHTML = groupedOptions(choices.filter(c => c.fam === fam).map(c => c.m), x => { const v = `${x.id}|${fam}`; return `<option value="${v}"${x.id === want ? ' selected' : ''}>${esc(x.title)} · ${esc(x.encrypt)}${methodMissing(x, t) ? ' ⚠ core missing' : ''}${methodEmuWarn(x, t) ? ' ' + L('⚠ emulated on ARM', '⚠ شبیه‌سازی روی ARM') : ''}${x.id === t.active && fam === t.family ? ' ✓ running' : ''}</option>`; });
     $$('[data-fams] button', m).forEach(b => b.classList.toggle('on', b.dataset.f === fam));
   };
   fill(sel.split('|')[1] || t.family, sel.split('|')[0]);
@@ -2634,10 +2650,10 @@ function manageTunnel(t) {
   hsWire(t, m);
   const refresh = () => {
     const { mid, fam, x } = pick(); descEl.textContent = x ? x.desc : '';
-    const miss = methodMissing(x, t);
-    warnEl.hidden = !miss;
-    if (miss) {
-      warnEl.textContent = '⚠ ' + miss;
+    const miss = methodMissing(x, t), emu = methodEmuWarn(x, t);
+    warnEl.hidden = !miss && !emu;
+    if (miss || emu) {
+      warnEl.textContent = [miss, emu ? x.title + ' ' + emu : ''].filter(Boolean).map(w => '⚠ ' + w).join('\n');
     }
     const runs = t.active === mid && t.family === fam;
     applyBtn.hidden = runs; $('[data-now]', m).hidden = !runs;
