@@ -466,7 +466,7 @@ const (
 
 // hsSwitcher is the switcher's loop (bash, on the Iran server); settings come from conf.
 const hsSwitcher = `#!/bin/bash
-# tp-switcher 15
+# tp-switcher 16
 # Hot-standby switcher (mode file: auto | manual). Checks every path end to end and keeps
 # the users' ports on the best working one. Events go to events.log (epoch kind from to reason).
 # A new path list (conf, targets, keys) is taken on SIGHUP, without a restart: what is known
@@ -511,7 +511,7 @@ use() { # use <k> <reason>: make-before-break — one atomic swap of the selecto
   # running). A dead path's own connections are cleared (flush) once it has stayed down
   # FLUSHAFTER s, so clients reconnect — see the check loop.
   bash up-${PF[$1]}.sh >/dev/null 2>&1
-  ev switch "$active" "$1" "$2"; active=$1; echo "$1 $(date +%s)" > active
+  ev switch "$active" "$1" "$2"; active=$1; activeat=$(date +%s); echo "$1 $activeat" > active
 }
 flush() { bash flush-${PF[$1]}.sh >/dev/null 2>&1; flushed[$1]=1; }
 cost() { echo $(( ${qr[$1]:-999} + ${ql[$1]:-0} * 5 / 2 )); } # ms, 1 % loss ≈ 25 ms
@@ -615,7 +615,9 @@ active=-1; cmpid=0; cmppid=""
 failfrom=-1
 rm -f cmp.run cmp.done cmp.tmp cmp.done.* cmp.tmp.*
 bash base.sh >/dev/null 2>&1
-if [ -f active ]; then read -r a _ < active; [ -n "$a" ] && [ "$a" -lt $N ] && { bash up-${PF[$a]}.sh >/dev/null 2>&1; active=$a; }; fi
+# activeat: when the users went to their path (the active file's stamp survives a restart)
+activeat=0
+if [ -f active ]; then read -r a s < active; [ -n "$a" ] && [ "$a" -lt $N ] && { bash up-${PF[$a]}.sh >/dev/null 2>&1; active=$a; [ "$s" -gt 0 ] 2>/dev/null && activeat=$s; }; fi
 # a fresh start (a rebuild wiped this directory): on the path chosen in the panel (pin), not on
 # path 0 — a rebuild put the users on a dead Plain GRE and the choice was never acted on (seen
 # live on تانل آمریکا, 2026-11-14). For FRESH s after it, nobody being on any path yet, a path
@@ -707,10 +709,20 @@ while true; do
     hold=$((now + HOLD)); cmpcancel; failfrom=-1
   elif [ "${ok[$active]}" != 1 ] && [ "${fails[$active]:-0}" -ge $FAILS ] && [ $((now - ${since[$active]:-$now})) -ge ${GRACE:-0} ]; then
     # down for GRACE s (a blip shorter than that moves nobody): to the steadiest, cleanest path
-    best=$(pick); was=$active
-    [ $best -ge 0 ] && use $best "path $active down for $((now - ${since[$active]:-$now}))s — took path $best: loss $(pc ${ql[$best]})%, rtt ${qr[$best]:-?} ms, up $((now - ${since[$best]:-$now}))s"
+    best=$(pick); was=$active; held=$((now - ${activeat:-0})); quick=""
+    # it dropped less than LOADDROP s after the users went to it: it doesn't hold their
+    # traffic, so it is not "their path" to go back to after this outage, and auto mode's
+    # comparisons leave it for NOBACK (unless theirs degrades). Seen live on تانل xe100-xe101
+    # (BackPack Multi v6) and uk (BackPack PCK-FEC): back to the slow path, down again 40-370 s
+    # later, back again — 94 times in 24 h, every planned move of the hour spent on it.
+    [ $best -ge 0 ] && [ $held -lt ${LOADDROP:-600} ] && quick=" — it dropped ${held}s after the users went to it: they don't go back to it"
+    [ $best -ge 0 ] && use $best "path $was down for $((now - ${since[$was]:-$now}))s — took path $best: loss $(pc ${ql[$best]})%, rtt ${qr[$best]:-?} ms, up $((now - ${since[$best]:-$now}))s$quick"
     # remember the first path of a run of outages; landing back on it ends the run
-    if [ $best -ge 0 ]; then [ $failfrom -ge 0 ] || failfrom=$was; [ $best = $failfrom ] && failfrom=-1; fi
+    if [ $best -ge 0 ]; then
+      if [ -n "$quick" ]; then [ $failfrom = $was ] && failfrom=-1; leftat[$was]=$now
+      else [ $failfrom -ge 0 ] || failfrom=$was; fi
+      [ $best = $failfrom ] && failfrom=-1
+    fi
     # it has been down GRACE s already, past any traffic burst: its stuck connections are
     # cleared now, not FLUSHAFTER s after it died (apps hung ~15 s longer on the dead path)
     [ $best -ge 0 ] && [ ${GRACE:-0} -ge 15 ] && [ "${flushed[$was]}" != 1 ] && flush $was
