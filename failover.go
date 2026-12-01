@@ -47,7 +47,7 @@ func (a *App) failoverCandidates(t *Tunnel) []pathChoice {
 	add := func(mid, fam string) {
 		p := pathChoice{mid, fam}
 		m := methodByID[mid]
-		if m == nil || seen[p] || mid == "spoof" || !supportsFamily(m, fam) || !has(fam) || a.routeSkipped(t.ServerID, t.ForeignID, mid, fam) {
+		if m == nil || seen[p] || mid == "spoof" || !supportsFamily(m, fam) || !has(fam) || a.routeSkipped(t.ServerID, t.ForeignID, mid, fam) || a.tpkARMRoute(m, t.ServerID, t.ForeignID) != "" {
 			return
 		}
 		seen[p] = true

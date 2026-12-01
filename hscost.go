@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 )
 
@@ -74,6 +75,9 @@ func (a *App) hsLeaveOutForCost(t *Tunnel, m *Method, f string, have map[string]
 	if want {
 		return ""
 	}
+	if why := a.tpkARMRoute(m, t.ServerID, t.ForeignID); why != "" {
+		return why // never by itself, cheaper paths or not (see tpkARMWhy)
+	}
 	srv, fsrv = a.store.Server(t.ServerID), a.store.Server(t.ForeignID)
 	why := hsCostlyOn(m, srv, fsrv)
 	if why == "" {
@@ -111,4 +115,65 @@ func (a *App) hsWantPath(t *Tunnel, key string, on bool) {
 		t.HSWant = keep
 		return nil
 	})
+}
+
+// TP Tunnel on ARM: the TP core (tpk, tpk_rev) is an x86-only vendor binary, and on an aarch64
+// server it runs under /opt/tpk/qemu-x86_64. Measured 2026-12-01 on NL1 (2 cores) and
+// usa-kharej (4 cores): each emulated tpk-agent took ~0.4–1.1 of a core and was slower than
+// BackPack reverse on the same route. So nothing automatic adds it where either side is ARM —
+// not hot-standby auto mode (hsPlan, Repair's path update), not the failover, not the weekly
+// benchmark — whatever the core count. A path the user picks by hand (Apply, "use", put back,
+// HSWant) still runs, and one that runs already is kept.
+
+// tpkARMWhy says why m is never added by itself on the route srv → fsrv ("" = it may be).
+// fsrv nil: the tunnel ends on this panel host (hostArch).
+func tpkARMWhy(m *Method, srv, fsrv *Server, hostArch string) string {
+	if m == nil || (m.ID != "tpk" && m.ID != "tpk_rev") {
+		return ""
+	}
+	if fsrv == nil {
+		fsrv = &Server{Name: "this panel host", Arch: hostArch}
+	}
+	for _, s := range []*Server{srv, fsrv} {
+		if s != nil && archIsARM(s.Arch) {
+			return fmt.Sprintf("%s runs under an emulator on %s (%s) and fills the CPU", m.Title, s.Name, s.Arch)
+		}
+	}
+	return ""
+}
+
+// tpkARMRoute is tpkARMWhy for the route iran → foreign ("" = this panel host).
+func (a *App) tpkARMRoute(m *Method, iran, foreign string) string {
+	if m == nil || (m.ID != "tpk" && m.ID != "tpk_rev") {
+		return ""
+	}
+	var fsrv *Server
+	if foreign != "" {
+		if fsrv = a.store.Server(foreign); fsrv == nil {
+			return ""
+		}
+	}
+	return tpkARMWhy(m, a.store.Server(iran), fsrv, runtime.GOARCH)
+}
+
+// tpkARMRouteLocked is tpkARMRoute inside a store callback.
+func tpkARMRouteLocked(st *State, m *Method, iran, foreign string) string {
+	if m == nil || (m.ID != "tpk" && m.ID != "tpk_rev") {
+		return ""
+	}
+	find := func(id string) *Server {
+		for _, s := range st.Servers {
+			if s.ID == id {
+				return s
+			}
+		}
+		return nil
+	}
+	var fsrv *Server
+	if foreign != "" {
+		if fsrv = find(foreign); fsrv == nil {
+			return ""
+		}
+	}
+	return tpkARMWhy(m, find(iran), fsrv, runtime.GOARCH)
 }

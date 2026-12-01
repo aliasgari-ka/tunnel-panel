@@ -12,6 +12,9 @@ type Hardware struct {
 	DiskTotal uint64 `json:"diskTotal"`
 	DiskFree  uint64 `json:"diskFree"` // free for programs (df's Available)
 	At        int64  `json:"at"`       // when it was read
+	// Arch: uname -m as just read, stored on the server itself (Server.Arch, which only an app
+	// install filled before: NL1, an aarch64 server, had none and read as x86)
+	Arch string `json:"-"`
 }
 
 // hwSaveEvery: an unchanged size is written again after this long (so "read N min ago" stays
@@ -34,7 +37,7 @@ func hwOf(s resSample, now time.Time) *Hardware {
 	if free == 0 && s.disk > s.diskUsed { // an older read without df's Available column
 		free = s.disk - s.diskUsed
 	}
-	return &Hardware{Cores: s.cores, MemTotal: s.mem * 1024, MemUsed: used * 1024, DiskTotal: s.disk * 1024, DiskFree: free * 1024, At: now.Unix()}
+	return &Hardware{Cores: s.cores, MemTotal: s.mem * 1024, MemUsed: used * 1024, DiskTotal: s.disk * 1024, DiskFree: free * 1024, At: now.Unix(), Arch: s.arch}
 }
 
 // hwChanged: worth a state write — a first read, other hardware (cores, RAM or disk size —
@@ -71,7 +74,7 @@ func (a *App) saveHW(seen map[string]*Hardware, now time.Time) {
 				continue
 			}
 			for _, s := range st.Servers {
-				if s.ID == id && hwChanged(s.HW, hw, now) {
+				if s.ID == id && (hwChanged(s.HW, hw, now) || (hw.Arch != "" && hw.Arch != s.Arch)) {
 					dirty = true
 				}
 			}
@@ -89,8 +92,14 @@ func (a *App) saveHW(seen map[string]*Hardware, now time.Time) {
 				continue
 			}
 			for _, s := range st.Servers {
-				if s.ID == id && hwChanged(s.HW, hw, now) {
+				if s.ID != id {
+					continue
+				}
+				if hwChanged(s.HW, hw, now) {
 					s.HW = hw
+				}
+				if hw.Arch != "" && hw.Arch != s.Arch {
+					s.Arch = hw.Arch
 				}
 			}
 		}

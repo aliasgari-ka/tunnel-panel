@@ -21,6 +21,7 @@ import (
 const resRead = `read -r _ u n s i w q sq st _ < /proc/stat; echo "C $u $n $s $i $w $q $sq ${st:-0} $(nproc 2>/dev/null || grep -c ^processor /proc/cpuinfo)"
 awk '{m[$1]=$2} END{a=m["MemAvailable:"]; if (a=="") a=m["MemFree:"]+m["Buffers:"]+m["Cached:"]; print "M", m["MemTotal:"]+0, a+0, m["SwapTotal:"]+0, m["SwapFree:"]+0}' /proc/meminfo
 echo "L $(cut -d' ' -f1-3 /proc/loadavg) $(cut -d' ' -f1 /proc/uptime)"
+echo "A $(uname -m)"
 df -Pk / 2>/dev/null | awk 'NR==2{print "D", $2, $3, $4}'
 awk '/^cpu[0-9]/{print "c", substr($1,4), $2+$3+$4+$5+$6+$7+$8+$9, $7+$8}' /proc/stat
 echo "K $(cat /proc/sys/net/netfilter/nf_conntrack_count 2>/dev/null || echo -) $(cat /proc/sys/net/netfilter/nf_conntrack_max 2>/dev/null || echo -) $(cat /proc/net/sockstat /proc/net/sockstat6 2>/dev/null | awk '/^TCP6?:/{s+=$3}END{print s+0}')"
@@ -114,6 +115,7 @@ type resSample struct {
 	procs              map[string]uint64 // pid → ticks
 	procRSS, procName  map[string]string
 	procUnit           map[string]string // pid → tunnel unit, when it runs in one
+	arch               string            // uname -m
 	hasCPU, hasMem, ok bool
 }
 
@@ -127,6 +129,8 @@ func parseRes(out string) resSample {
 			continue
 		}
 		switch f[0] {
+		case "A":
+			s.arch = f[1]
 		case "C":
 			if len(f) >= 10 {
 				for _, x := range f[1:9] {
