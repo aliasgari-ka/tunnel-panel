@@ -35,6 +35,12 @@ const (
 	// unless their current path degrades (the users' path is measured loaded, the others idle,
 	// so the one just left always looks better: paths swapped every 30-60 min, seen live)
 	hsNoBack = 21600
+	// hsBounce: a path the users went back to after its outage and that is down again within
+	// this many seconds fails under their traffic (idle, it answers every check): auto mode
+	// doesn't take them back to it a second time. Seen live on تانل xe100-xe101, 2026-12-01:
+	// BackPack Multi v6 dropped 1-10 min after every return, about 30 times in 10 hours, each
+	// one a ~34 s cut for everyone, while TP Tunnel v4 stayed up the whole time.
+	hsBounce = 900
 )
 
 // hsOnly limits the methods hot standby uses (tests).
@@ -589,7 +595,7 @@ reload() {
   for ((k=0; k<N; k++)); do at_[${PK[$k]}]=$k; done
   mp=(); for k in "${!ok_[@]}"; do mp[$k]=${at_[${ok_[$k]}]:--1}; done
   for v in ok since fails qr ql sp spb spat flushed dropat leftat; do remap $v; done
-  active=$(mapix $active); failfrom=$(mapix $failfrom); vfrom=$(mapix $vfrom); vto=$(mapix $vto)
+  active=$(mapix $active); failfrom=$(mapix $failfrom); vfrom=$(mapix $vfrom); vto=$(mapix $vto); backto=$(mapix $backto)
   [ $vfrom -ge 0 ] && [ $vto -ge 0 ] || verifyat=0
   lastpin=""; rm -f c[0-9]*; pinnew
   bash base.sh >/dev/null 2>&1
@@ -613,6 +619,9 @@ declare -a ok since fails qr ql sp spb spat flushed dropat leftat
 active=-1; cmpid=0; cmppid=""
 # failfrom: the path an outage moved the users off (auto mode takes them back to it, see below)
 failfrom=-1
+# backto/backat: the path auto mode last took the users back to after its outage, and when. Down
+# again within BOUNCE s, it fails under the users' traffic: no second automatic return (below)
+backto=-1; backat=0
 rm -f cmp.run cmp.done cmp.tmp cmp.done.* cmp.tmp.*
 bash base.sh >/dev/null 2>&1
 if [ -f active ]; then read -r a _ < active; [ -n "$a" ] && [ "$a" -lt $N ] && { bash up-${PF[$a]}.sh >/dev/null 2>&1; active=$a; }; fi
@@ -708,9 +717,15 @@ while true; do
   elif [ "${ok[$active]}" != 1 ] && [ "${fails[$active]:-0}" -ge $FAILS ] && [ $((now - ${since[$active]:-$now})) -ge ${GRACE:-0} ]; then
     # down for GRACE s (a blip shorter than that moves nobody): to the steadiest, cleanest path
     best=$(pick); was=$active
-    [ $best -ge 0 ] && use $best "path $active down for $((now - ${since[$active]:-$now}))s — took path $best: loss $(pc ${ql[$best]})%, rtt ${qr[$best]:-?} ms, up $((now - ${since[$best]:-$now}))s"
+    # bounced: the users went back to this path after its outage less than BOUNCE s ago and it is
+    # down again. Idle it answers every check, so it looked stable each time and they were sent
+    # back to it over and over, a cut of GRACE s each time. It is not gone back to on its own
+    # (failfrom) and counts as just left (NOBACK), so only a failing or degraded path sends them there.
+    bnc=""; [ $best -ge 0 ] && [ $was = $backto ] && [ $((now - backat)) -lt ${BOUNCE:-900} ] && bnc=" — path $was dropped again $((now - backat))s after the users went back to it: no automatic return to it"
+    [ $best -ge 0 ] && use $best "path $active down for $((now - ${since[$active]:-$now}))s — took path $best: loss $(pc ${ql[$best]})%, rtt ${qr[$best]:-?} ms, up $((now - ${since[$best]:-$now}))s$bnc"
     # remember the first path of a run of outages; landing back on it ends the run
-    if [ $best -ge 0 ]; then [ $failfrom -ge 0 ] || failfrom=$was; [ $best = $failfrom ] && failfrom=-1; fi
+    if [ $best -ge 0 ] && [ -n "$bnc" ]; then failfrom=-1; leftat[$was]=$now; backto=-1
+    elif [ $best -ge 0 ]; then [ $failfrom -ge 0 ] || failfrom=$was; [ $best = $failfrom ] && failfrom=-1; fi
     # it has been down GRACE s already, past any traffic burst: its stuck connections are
     # cleared now, not FLUSHAFTER s after it died (apps hung ~15 s longer on the dead path)
     [ $best -ge 0 ] && [ ${GRACE:-0} -ge 15 ] && [ "${flushed[$was]}" != 1 ] && flush $was
@@ -729,7 +744,7 @@ while true; do
     # (seen live: ger1, 6 h on the qemu-emulated Backhaul v1 after a 34 s blip of TP Tunnel).
     o=$failfrom; failfrom=-1; cmpcancel
     planned $o "back to path $o after its outage: $(backmsg $o)"
-    hold=$((now + HOLD))
+    hold=$((now + HOLD)); backto=$o; backat=$now
   elif [ "${ok[$active]}" = 1 ] && [ -f cmp.run ] && [ -f cmp.done.$cmpid ]; then
     read -r kind from why < cmp.run; rm -f cmp.run; mv -f cmp.done.$cmpid cmp.done; cmppid=""
     while read -r k s frt fls; do
@@ -830,8 +845,8 @@ func (a *App) hsSwitcherPlan(t *Tunnel, paths []HSPath) SidePlan {
 	for _, s := range splitPorts(t.Ports) {
 		ports = append(ports, strings.ReplaceAll(s.listen, "-", ":"))
 	}
-	conf := fmt.Sprintf("# tunnel %q\nP=%s\nN=%d\nEVERY=%d\nFAILS=%d\nBACK=%d\nPORTS=%q\nSBY=%d\nSPMB=%d\nSPEVERY=%d\nHOLD=%d\nLOSSBAD=%d\nSPMIN=%d\nPLANMAX=%d\nGRACE=%d\nSTEADY=%d\nNOBACK=%d\n",
-		t.Name, probeBin, len(paths), hsEvery, hsFails, hsFailback, strings.Join(ports, " "), hsStandby, hsSpeedMB, hsSpeedSec, hsHold, hsLossBad, hsSpeedMin, hsPlanMax, hsGrace, hsSteady, hsNoBack)
+	conf := fmt.Sprintf("# tunnel %q\nP=%s\nN=%d\nEVERY=%d\nFAILS=%d\nBACK=%d\nPORTS=%q\nSBY=%d\nSPMB=%d\nSPEVERY=%d\nHOLD=%d\nLOSSBAD=%d\nSPMIN=%d\nPLANMAX=%d\nGRACE=%d\nSTEADY=%d\nNOBACK=%d\nBOUNCE=%d\n",
+		t.Name, probeBin, len(paths), hsEvery, hsFails, hsFailback, strings.Join(ports, " "), hsStandby, hsSpeedMB, hsSpeedSec, hsHold, hsLossBad, hsSpeedMin, hsPlanMax, hsGrace, hsSteady, hsNoBack, hsBounce)
 	files := map[string]FileSpec{
 		dir + "/switch.sh": {Content: []byte(hsSwitcher), Mode: 0o755},
 		dir + "/conf":      {Content: []byte(conf), Mode: 0o644},
