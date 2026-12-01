@@ -15,7 +15,8 @@ package main
 //  3. WARP IPv6 — on the exit Google already used, a fresh WARP IP (the agent's "google rotate":
 //     the accounts themselves stay with the WARP pool, warppool.go)
 //  4. each configured outbound / proxy
-//  5. a relay through another of our servers (same owner) whose own IP passes
+//  5. a relay through another of our servers (same owner): its own IP or its users' route,
+//     whichever passes (for Google: with a place from the test browser) - up to 3 per fix
 //
 // The route it left is the one to go back to (Want). It is tried again after 30 min, doubling to
 // 6 h, and taken back only when it passes twice in a row; a fail soon after a move back makes
@@ -63,6 +64,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -831,7 +833,21 @@ func (a *App) igExFix(ctx context.Context, srv *Server, svc, route, why string) 
 	inf := a.igInfo(ctx, srv)
 	name := igSvcName(svc)
 	var tried []string
+	// a relay that passes on the donor can still fail on this server's users' route: up to
+	// igExRelayMax donor exits are tried, each once per fix
+	var ladder []string
 	for _, c := range igExLadder(svc, srv, inf, route) {
+		if c == "relay" {
+			for i := 0; i < igExRelayMax; i++ {
+				ladder = append(ladder, c)
+			}
+			continue
+		}
+		ladder = append(ladder, c)
+	}
+	relays := &igExRelayRun{skip: map[string]bool{}}
+	relayDry := false
+	for _, c := range ladder {
 		if ctx.Err() != nil {
 			// out of time in the middle of the ladder: the route is on the last step tried, which
 			// did not pass. Left there, the next check took it for a route someone chose and made
@@ -850,8 +866,15 @@ func (a *App) igExFix(ctx context.Context, srv *Server, svc, route, why string) 
 		via := c
 		var added int
 		if c == "relay" {
-			via, added = a.igExRelay(ctx, srv, svc)
+			if relayDry {
+				continue
+			}
+			via, added = a.igExRelay(ctx, srv, svc, relays)
 			if via == "" {
+				relayDry = true
+				if len(relays.notes) > 0 {
+					tried = append(tried, "relays the test browser turned down: "+strings.Join(relays.notes, ", "))
+				}
 				continue
 			}
 		}
@@ -1008,19 +1031,103 @@ func (a *App) igExBack(ctx context.Context, srv *Server, svc string, rec IgAutoS
 	}
 }
 
-// igExRelay finds another of our servers (same owner, never the panel host) whose own IP passes
+// igExRelay finds another of our servers (same owner, never the panel host) whose exit passes
 // svc, and makes it a proxy of srv. It returns that route ("proxyN") and N when it was added now.
-func (a *App) igExRelay(ctx context.Context, srv *Server, svc string) (string, int) {
+//
+// Each donor offers two exits: its own IP (12371) and its users' route (12370, the exits its own
+// ladder keeps working). The own IPs of most of our servers are spent for Gemini - Google places
+// them nowhere (2026-12-01: usa-kharej's own exits, its proxies and every relay to another
+// server's own IP failed; the users' routes of هلند1, xe107-germany, Ger-hertzener and the OVH
+// servers all got a place), so a donor's users' route is tried too. Only when the donor's own
+// route for svc is not itself a relay: a relay of a relay could go round in a circle.
+//
+// For Google the keyless reading passed exits the test browser placed nowhere (هلند1's own IP on
+// 2026-12-01, then the users' route through it failed), so a donor's exit must also get a place
+// from the test browser (igExDonorPlace) while the app is known to print places. run carries what
+// this fix has tried already: each call returns the next donor exit that passes.
+func (a *App) igExRelay(ctx context.Context, srv *Server, svc string, run *igExRelayRun) (string, int) {
 	hub := gemHomeHost()
 	var donors []*Server
 	a.store.View(func(st *State) {
 		for _, x := range st.Servers {
 			if x.Igproxy && x.ID != srv.ID && x.Owner == srv.Owner && x.IPv4 != "" && x.IPv4 != srv.IPv4 && x.IPv4 != hub {
-				donors = append(donors, x)
+				c := *x
+				donors = append(donors, &c)
 			}
 		}
 	})
-	// the server's own country first, then Europe, then the rest
+	inf := a.igInfo(ctx, srv)
+	infs := map[string]map[string]string{}
+	for _, d := range donors {
+		if ctx.Err() != nil {
+			break
+		}
+		infs[d.ID] = a.igInfo(ctx, d)
+	}
+	for _, c := range igExRelayCands(srv, donors, infs, svc) {
+		key := fmt.Sprintf("%s:%d", c.D.IPv4, c.Port)
+		if run.skip[key] || run.probes >= igExRelayProbeMax || ctx.Err() != nil {
+			continue
+		}
+		run.skip[key] = true
+		run.probes++
+		what := c.D.Name + "'s " + igExPortWord(c.Port)
+		m := a.igExRun(ctx, c.D, []string{svc}, c.Port)
+		if m == nil {
+			continue
+		}
+		if v, _ := igExVerdict(svc, m[svc]); v != "ok" {
+			continue
+		}
+		place := ""
+		if svc == "GOOGLE" {
+			p, bad := a.igExDonorPlace(ctx, c.D.IPv4, c.Port)
+			if bad {
+				run.notes = append(run.notes, what+" ("+orStr(p, "no place")+")")
+				continue
+			}
+			if p != "" {
+				place = ", " + p
+			}
+		}
+		for n, r := range igRelays(inf) {
+			if r[0] == c.D.IPv4 && r[1] == strconv.Itoa(c.Port) {
+				return "proxy" + strconv.Itoa(n), 0 // already one of its proxies
+			}
+		}
+		line := fmt.Sprintf("socks5 %s %d - -\n", c.D.IPv4, c.Port)
+		rc, out := a.igRun(ctx, srv, []string{"proxy", "add", "-"}, line, 120, nil)
+		a.igForget(srv.ID)
+		mm := igExAddedRe.FindStringSubmatch(out)
+		if rc != 0 || mm == nil {
+			a.igAutoLog(srv, svc, "info", "could not add "+what+" as a relay: "+clipTo(agentLine(srv, out), 120))
+			continue
+		}
+		n, _ := strconv.Atoi(mm[1])
+		a.igAutoLog(srv, svc, "info", fmt.Sprintf("%s passes on %s%s: added it as proxy %d (relay)", igSvcName(svc), what, place, n))
+		return "proxy" + mm[1], n
+	}
+	return "", 0
+}
+
+// igExRelayRun: what one fix has tried as a relay.
+type igExRelayRun struct {
+	skip   map[string]bool // donor ip:port already tried
+	probes int
+	notes  []string // donor exits the test browser turned down
+}
+
+const igExRelayProbeMax = 8 // donor exits read per fix (the fix has 12 minutes in all)
+
+type igExCand struct {
+	D    *Server
+	Port int
+}
+
+// igExRelayCands: the donor exits for srv in the order they are tried - the donors of srv's own
+// country first, then Europe, then the rest; per donor its own IP, then its users' route (left
+// out when the donor's own route for svc is a relay, or its routes are not known).
+func igExRelayCands(srv *Server, donors []*Server, infs map[string]map[string]string, svc string) []igExCand {
 	rank := func(x *Server) int {
 		switch {
 		case strings.EqualFold(x.Country, srv.Country):
@@ -1030,45 +1137,67 @@ func (a *App) igExRelay(ctx context.Context, srv *Server, svc string) (string, i
 		}
 		return 2
 	}
-	for i := 1; i < len(donors); i++ {
-		for j := i; j > 0 && rank(donors[j]) < rank(donors[j-1]); j-- {
-			donors[j], donors[j-1] = donors[j-1], donors[j]
-		}
-	}
+	ds := append([]*Server{}, donors...)
+	sort.SliceStable(ds, func(i, j int) bool { return rank(ds[i]) < rank(ds[j]) })
 	seen := map[string]bool{}
-	tried := 0
-	for _, d := range donors {
-		if seen[d.IPv4] || tried >= igExRelayMax || ctx.Err() != nil {
-			continue
+	var out []igExCand
+	for _, d := range ds {
+		if seen[d.IPv4] {
+			continue // the same machine under two owners' names
 		}
 		seen[d.IPv4] = true
-		m := a.igExRun(ctx, d, []string{svc}, gemRelayPort+1)
-		if m == nil {
+		out = append(out, igExCand{d, gemRelayPort + 1})
+		dinf := infs[d.ID]
+		route := dinf[strings.ToLower(svc)]
+		if route == "" || route == "off" {
 			continue
 		}
-		if v, _ := igExVerdict(svc, m[svc]); v != "ok" {
-			continue
-		}
-		tried++
-		inf := a.igInfo(ctx, srv)
-		for n, r := range igRelays(inf) {
-			if r[0] == d.IPv4 && r[1] == strconv.Itoa(gemRelayPort+1) {
-				return "proxy" + strconv.Itoa(n), 0 // already one of its proxies
+		if n, err := strconv.Atoi(strings.TrimPrefix(route, "proxy")); err == nil && strings.HasPrefix(route, "proxy") {
+			if _, rel := igRelays(dinf)[n]; rel {
+				continue // its users already go through another server
 			}
 		}
-		line := fmt.Sprintf("socks5 %s %d - -\n", d.IPv4, gemRelayPort+1)
-		rc, out := a.igRun(ctx, srv, []string{"proxy", "add", "-"}, line, 120, nil)
-		a.igForget(srv.ID)
-		mm := igExAddedRe.FindStringSubmatch(out)
-		if rc != 0 || mm == nil {
-			a.igAutoLog(srv, svc, "info", "could not add "+d.Name+"'s own IP as a relay: "+clipTo(agentLine(srv, out), 120))
-			continue
-		}
-		n, _ := strconv.Atoi(mm[1])
-		a.igAutoLog(srv, svc, "info", fmt.Sprintf("%s passes on %s's own IP: added it as proxy %d (relay)", igSvcName(svc), d.Name, n))
-		return "proxy" + mm[1], n
+		out = append(out, igExCand{d, gemRelayPort})
 	}
-	return "", 0
+	return out
+}
+
+func igExPortWord(port int) string {
+	if port == gemRelayPort {
+		return "users' route"
+	}
+	return "own IP"
+}
+
+// igExDonorPlace asks the test browser where Google places a donor's exit. bad: a country
+// without Gemini, Google's own refusal, or no place while the app is known to print places. No
+// answer from the browser is not bad: the keyless reading stands.
+func (a *App) igExDonorPlace(ctx context.Context, ip string, port int) (place string, bad bool) {
+	igExPlaceMem.busy.Lock()
+	pctx, cancel := context.WithTimeout(ctx, 70*time.Second)
+	v, p, err := igExPlaceProbe(pctx, fmt.Sprintf("socks5://%s:%d", ip, port))
+	cancel()
+	igExPlaceMem.busy.Unlock()
+	if err != nil {
+		return "", false
+	}
+	place = gemPlace(p)
+	if place != "" {
+		igExPlaceMem.Lock()
+		igExPlaceMem.seen = time.Now()
+		igExPlaceMem.Unlock()
+		return place, gemPlaceBad(place)
+	}
+	if v == "refused" && gemVerdict(p) == "refused" {
+		return "refused", true
+	}
+	if v == "refused" && p.Input && strings.HasPrefix(p.URL, gemURL) {
+		igExPlaceMem.Lock()
+		trust := !igExPlaceMem.seen.IsZero() && time.Since(igExPlaceMem.seen) < igExPlaceTrust
+		igExPlaceMem.Unlock()
+		return "", trust
+	}
+	return "", false
 }
 
 // igExPatchInfo: the page's cached info follows a move at once.
