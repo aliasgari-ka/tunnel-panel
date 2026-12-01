@@ -87,6 +87,9 @@ func igProxyName(inf map[string]string, route string, byIP func(string) *Server)
 	if r[1] == "12371" {
 		return route + " (internal: " + name + " own IP)"
 	}
+	if r[1] == "12370" {
+		return route + " (internal: " + name + " users' route)"
+	}
 	p, _ := strconv.Atoi(r[1])
 	return fmt.Sprintf("%s (internal: %s WARP %d)", route, name, p-12371)
 }
