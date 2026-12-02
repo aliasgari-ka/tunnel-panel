@@ -238,6 +238,11 @@ func (a *App) hsRestorePath(t *Tunnel, mid, fam string) (*Job, error) {
 		return nil, fmt.Errorf("that path isn't removed on this tunnel")
 	}
 	a.hsWantPath(t, mid+"|"+fam, true) // put back by hand: auto mode keeps it (hscost.go)
+	if a.routeSkipped(t.ServerID, t.ForeignID, mid, fam) {
+		// the route leaves it out: put back on the tunnel, but nothing starts until it is
+		// switched on for the route — said, not a silent "put back"
+		return nil, errHSRouteOff
+	}
 	var up bool
 	a.store.View(func(*State) { up = t.HotStandby && t.Active != "" && len(t.Paths) > 0 })
 	if !up {
@@ -251,6 +256,23 @@ func (a *App) hsRestorePath(t *Tunnel, mid, fam string) (*Job, error) {
 		return nil, errHSBusy
 	}
 	return j, nil
+}
+
+// errHSRouteOff: put back on the tunnel, but the route leaves the method out (Routes page).
+var errHSRouteOff = fmt.Errorf("put back, but it is switched off for this route on the Routes page — it starts once it is switched on there")
+
+// hsWantRouteOffLocked: t's paths chosen by hand (HSWant) that its route leaves out — the
+// route wins, so they don't run. A removed one (HSOff) is listed under removed paths instead.
+// Call inside the store lock.
+func hsWantRouteOffLocked(st *State, t *Tunnel) []string {
+	skip := st.RouteSkip[routeKey(t.ServerID, t.ForeignID)]
+	var out []string
+	for _, k := range t.HSWant {
+		if contains(skip, k) && !contains(t.HSOff, k) {
+			out = append(out, k)
+		}
+	}
+	return out
 }
 
 // errHSBusy: put back, and started once the job that holds the tunnel ends.
@@ -298,7 +320,7 @@ func (s *Server2) tunnelHSRestore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	j, err := s.app.hsRestorePath(t, mid, fam)
-	if err == errHSBusy {
+	if err == errHSBusy || err == errHSRouteOff {
 		writeJSON(w, map[string]string{"job": "", "note": err.Error()})
 		return
 	}

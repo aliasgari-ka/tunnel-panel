@@ -1165,6 +1165,9 @@ func (s *Server2) tunnels(w http.ResponseWriter, r *http.Request) {
 		HS       *hsView     `json:"hs,omitempty"`    // hot standby: the switcher's state
 		Health   *string     `json:"health"`          // monitor's last verdict: "" ok, a reason, null = not checked yet
 		Up       *UptimeView `json:"up,omitempty"`    // the users' uptime (running tunnels; uptime.go)
+		// RouteOff: paths chosen by hand (HSWant) that the route leaves out (Routes page): the
+		// route wins, so they never run — the card says so and offers to switch them on there
+		RouteOff []string `json:"routeOff,omitempty"`
 	}
 	out := []tv{}
 	user, admin := s.who(r)
@@ -1195,7 +1198,7 @@ func (s *Server2) tunnels(w http.ResponseWriter, r *http.Request) {
 			if t.Active != "" && t.HotStandby {
 				hv = s.app.hsViewCause(t.ID)
 			}
-			out = append(out, tv{cp, s.app.routeFamiliesLocked(st, t), clash, hv, hp, up})
+			out = append(out, tv{cp, s.app.routeFamiliesLocked(st, t), clash, hv, hp, up, hsWantRouteOffLocked(st, t)})
 		}
 	})
 	writeJSON(w, out)

@@ -2487,10 +2487,17 @@ function hsRowMenu(v, ok, i) {
 // paths removed by hand from this tunnel: auto mode and Repair leave them out until put back
 function hsOffFold(t) {
   const off = t.hsOff || [];
-  if (!off.length) return '';
   const name = (k) => { const [mid, fam] = k.split('|'); const m = STATE.methods.find(x => x.id === mid); return `${m ? m.title : mid} (${fam})`; };
-  return `<details class="hsoff"><summary class="faint">🗑 <span>Removed paths</span> (${off.length}) ▸</summary><div class="hsl">${off.map(k =>
-    `<div><span class="hi faint">–</span><span class="hm"><span class="hn">${esc(name(k))}</span><span class="hq">removed by hand — auto mode and Repair leave it out</span></span><button type="button" class="btn sm ghost" data-hsrestore="${esc(k)}" title="allow it again: it starts as a new standby path, the users stay where they are">put back</button></div>`).join('')}</div></details>`;
+  return (off.length ? `<details class="hsoff"><summary class="faint">🗑 <span>Removed paths</span> (${off.length}) ▸</summary><div class="hsl">${off.map(k =>
+    `<div><span class="hi faint">–</span><span class="hm"><span class="hn">${esc(name(k))}</span><span class="hq">removed by hand — auto mode and Repair leave it out</span></span><button type="button" class="btn sm ghost" data-hsrestore="${esc(k)}" title="allow it again: it starts as a new standby path, the users stay where they are">put back</button></div>`).join('')}</div></details>` : '') + hsRouteOffFold(t, name);
+}
+// paths chosen by hand (put back, or "use") that the route leaves out on the Routes page: the
+// route wins, so they never run — before, the card showed nothing and they just stayed out
+function hsRouteOffFold(t, name) {
+  const ro = t.routeOff || [];
+  if (!ro.length) return '';
+  return `<details class="hsoff"><summary class="faint">⛔ <span>Chosen, but off on this route</span> (${ro.length}) ▸</summary><div class="hsl">${ro.map(k =>
+    `<div><span class="hi faint">–</span><span class="hm"><span class="hn">${esc(name(k))}</span><span class="hq">off for this route (Routes page) — doesn't run</span></span><button type="button" class="btn sm ghost" data-hsrouteon="${esc(k)}" title="switch it on for this route (Routes page): it starts as a standby path on this route's hot-standby tunnels, the users stay where they are">switch on for the route</button></div>`).join('')}</div></details>`;
 }
 // after a path action (use, remove, put back, mode): the page, and an open Manage window's
 // paths — that window kept the tunnel object loadAll just replaced, so it showed the old users'
@@ -2522,6 +2529,13 @@ function hsWire(t, m) {
     b.disabled = true;
     try { const r = await api('/tunnels/hsrestore', { ID: t.id, Path: b.dataset.hsrestore }); await hsAfter(t); if (r.job) openLog(t, r.job); else toast(r.note || 'put back — it starts on the next Start/Re-apply'); }
     catch (e) { alertModal('Put back path', e.message); b.disabled = false; }
+  });
+  $$('[data-hsrouteon]', m).forEach(b => b.onclick = async () => {
+    b.disabled = true;
+    const [method, family] = b.dataset.hsrouteon.split('|');
+    try { await api('/routes/skip', { iran: t.serverId, foreign: t.foreignId, method, family, skip: false }); await hsAfter(t);
+      toast(`${mTitle(method)} (${famName(family)}) is back on this route — running hot-standby tunnels start it within seconds`); }
+    catch (e) { alertModal('Switch on for the route', e.message); b.disabled = false; }
   });
   $$('[data-hspin]', m).forEach(b => b.onclick = async () => {
     b.disabled = true;
@@ -2806,7 +2820,7 @@ function healthWatch() {
         // card is drawn again — running and stopped cards differ in more than the chips
         // the path choices too: a path removed, put back or chosen in another browser or the bot
         // left the card's "Removed paths" and the 📌 on the old state until a full reload
-        const choice = { paths: n.paths, hsOff: n.hsOff, hsPin: n.hsPin, hsAuto: n.hsAuto, hsWant: n.hsWant };
+        const choice = { paths: n.paths, hsOff: n.hsOff, hsPin: n.hsPin, hsAuto: n.hsAuto, hsWant: n.hsWant, routeOff: n.routeOff };
         if ((t.active || '') !== (n.active || '')) {
           Object.assign(t, choice, { active: n.active, hs: n.hs, failover: n.failover, health: n.health, clash: n.clash, up: n.up });
           hsBoxPaint(t);
@@ -2839,9 +2853,10 @@ function healthWatch() {
         if (of) {
           const html = hsOffFold(t);
           if (of.dataset.was !== html) {
-            const open = !!$('details[open]', of);
+            // both folds (removed / off on the route) stay as open as they were
+            const open = $$('details', of).map(d => d.open);
             of.dataset.was = html; of.innerHTML = html; hsWire(t, of);
-            const d = $('details', of); if (d && open) d.open = true;
+            $$('details', of).forEach((d, i) => { if (open[i]) d.open = true; });
           }
         }
         tRowPaint(t);
