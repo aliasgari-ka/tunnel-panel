@@ -303,6 +303,9 @@ func (a *App) autoSetup(ctx context.Context, srv *Server, h Host) {
 		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Minute)
 		defer cancel()
 		_, _ = h.Run(pctx, basePkgScript, nil)
+		// after the packages (they bring iptables), over its own connection: the caller
+		// (a connection test) closes h once its own setup is done
+		a.ensureAbuseGuard(pctx, srv, nil, nil)
 	}()
 }
 

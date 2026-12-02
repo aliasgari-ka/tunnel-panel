@@ -150,6 +150,7 @@ func main() {
 	go app.igExitLoop()
 	go app.igAgentAutoLoop()
 	go app.panelKeyLoop()
+	go app.abuseGuardLoop()
 	go app.igSubLoop()
 	go app.aiDailyLoop()
 	gemHomeV6Ensure()
