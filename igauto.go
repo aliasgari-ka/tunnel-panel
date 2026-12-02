@@ -168,7 +168,7 @@ i=0
 while read -r t h p u pw; do
   [ -z "$t" ] && continue; i=$((i+1)); s=socks5h; [ "$t" = http ] && s=http
   A=(-x "$s://$h:$p"); [ -n "$u" ] && [ "$u" != - ] && { [ "$pw" = - ] && pw=""; A+=(-U "$u:$pw"); }
-  ( echo "P $i $h $(cc "${A[@]}") $(awk '{print $2}' "$R/pmus_$i" 2>/dev/null | head -c 12)" > "$d/p$i" ) &
+  ( c=$(cc "${A[@]}"); echo "P $i $h ${c:--} $(awk '{print $2}' "$R/pmus_$i" 2>/dev/null | head -c 12)" > "$d/p$i" ) &
 done < <(cat "$D/proxies" 2>/dev/null)
 i=0
 while read -r k _; do
@@ -229,8 +229,12 @@ func igParseProbe(lines []string) igProbe {
 		case "P":
 			if len(f) >= 3 {
 				e := igExitCC{Route: "proxy" + f[1], Host: f[2]}
-				if len(f) > 3 && len(f[3]) == 2 {
-					e.CC = f[3]
+				// "P n host cc music": cc is "-" when Instagram gave no country (the music
+				// word "no"/"ok" is two letters too: it used to be read as a country, Norway)
+				if len(f) > 3 && (f[3] == "-" || igIsCC(f[3])) {
+					if f[3] != "-" {
+						e.CC = f[3]
+					}
 					if len(f) > 4 {
 						e.Music = f[4]
 					}
@@ -1051,4 +1055,9 @@ func (a *App) igAutoStart(ctx context.Context, x *Server, out func(string)) {
 		line += "; " + igSvcName(k) + " " + w
 	}
 	out(line)
+}
+
+// igIsCC: a country code as the scan prints it (two capital letters).
+func igIsCC(s string) bool {
+	return len(s) == 2 && s[0] >= 'A' && s[0] <= 'Z' && s[1] >= 'A' && s[1] <= 'Z'
 }

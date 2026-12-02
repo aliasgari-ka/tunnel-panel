@@ -490,7 +490,7 @@ func (a *App) aiAnalyze() {
 // buttons), each checked again by aiApply, and says what came of each.
 func (a *App) aiApplyAll(rep *AIReport) []string {
 	var done []string
-	for i, x := range rep.Actions {
+	for _, x := range rep.Actions {
 		name := x.Tunnel
 		if t := a.store.Tunnel(x.Tunnel); t != nil {
 			name = t.Name
@@ -502,7 +502,8 @@ func (a *App) aiApplyAll(rep *AIReport) []string {
 				what = "switcher → auto"
 			}
 		}
-		if res, err := a.aiApply(i); err != nil {
+		// this report's own action: a hand-run analysis can replace the stored report meanwhile
+		if res, err := a.aiApplyAction(x); err != nil {
 			done = append(done, fmt.Sprintf("✕ %s: %s — %v", name, what, err))
 		} else {
 			done = append(done, fmt.Sprintf("✓ %s: %s — %s", name, what, res))
@@ -679,6 +680,11 @@ func (a *App) aiApply(i int) (string, error) {
 	if !ok {
 		return "", errors.New("no such action")
 	}
+	return a.aiApplyAction(x)
+}
+
+// aiApplyAction carries out one action, checked again first.
+func (a *App) aiApplyAction(x AIAction) (string, error) {
 	if err := a.aiCheck(x); err != nil {
 		return "", err
 	}
@@ -701,8 +707,15 @@ func (a *App) aiApply(i int) (string, error) {
 		res = "users are being moved to " + x.Path
 	}
 	_ = a.store.Update(func(st *State) error {
-		if st.AIReport != nil && i < len(st.AIReport.Actions) {
-			st.AIReport.Actions[i].Applied, st.AIReport.Actions[i].Result = time.Now().Unix(), res
+		if st.AIReport == nil {
+			return nil
+		}
+		for k := range st.AIReport.Actions { // the same action in the report shown now
+			y := &st.AIReport.Actions[k]
+			if y.Kind == x.Kind && y.Tunnel == x.Tunnel && y.Path == x.Path && y.Auto == x.Auto {
+				y.Applied, y.Result = time.Now().Unix(), res
+				break
+			}
 		}
 		return nil
 	})
