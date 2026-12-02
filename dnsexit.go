@@ -115,6 +115,9 @@ func dnsExitParse(lines []string) (DNSExit, bool) {
 // Verdict: "ok" when a resolver in the exit's country was seen and none elsewhere, "mixed"
 // when some are elsewhere, "bad" when none is in the exit's country.
 func (d DNSExit) Verdict() string {
+	if strings.TrimSpace(d.Exit) == "" {
+		return "" // the exit's country was not read (ip-api limit / timeout): nothing to compare with
+	}
 	in, out := 0, 0
 	for _, g := range d.DNS {
 		if dnsExitCountry(g) == dnsExitCountry(d.Exit) {

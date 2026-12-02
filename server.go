@@ -647,10 +647,25 @@ func (s *Server2) password(w http.ResponseWriter, r *http.Request) {
 	}
 	user := s.currentUser(r)
 	name := user
+	// guesses of the current password are limited like sign-in (per address and per account):
+	// a stolen session cookie must not be a way to find the real password
+	ip, pk := clientIP(r), "pw:"+userKey(user)
+	if !s.attempt(ip) || !s.try(pk, loginMaxUser) {
+		httpErr(w, 429, "Too many failed attempts. Wait 5 minutes and try again.")
+		return
+	}
+	wrongOld := false
+	defer func() {
+		if !wrongOld {
+			s.attemptOK(ip)
+			s.untry(pk)
+		}
+	}()
 	err := s.app.store.Update(func(st *State) error {
 		for i, u := range st.Users {
 			if u.Username == user {
 				if bcrypt.CompareHashAndPassword([]byte(u.Hash), []byte(in.Old)) != nil {
+					wrongOld = true
 					return fmt.Errorf("The current password is wrong.")
 				}
 				if in.NewUser != "" && in.NewUser != user {
@@ -994,6 +1009,31 @@ func (a *App) panelHostIP(ip net.IP) bool {
 	return false
 }
 
+// userNetPrivate: an address of a private / shared / reserved network (RFC 1918, CGNAT
+// 100.64/10, benchmarking 198.18/15, 0/8, ULA fc00::/7 …). A user's server is a public VPS; one
+// "at" such an address would make the panel probe hosts on its own local or cloud network.
+var userNetBlocks = func() []*net.IPNet {
+	var out []*net.IPNet
+	for _, c := range []string{"0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "198.18.0.0/15", "240.0.0.0/4", "64:ff9b:1::/48", "100::/64"} {
+		if _, n, err := net.ParseCIDR(c); err == nil {
+			out = append(out, n)
+		}
+	}
+	return out
+}()
+
+func userNetPrivate(ip net.IP) bool {
+	if ip.IsPrivate() {
+		return true
+	}
+	for _, n := range userNetBlocks {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
 // userHostsOK refuses a user's server whose SSH address or proxy is the panel host: the
 // panel would connect there itself, and the connection test's answers would tell the user
 // which ports are open on the panel host (and reach what listens only on its loopback).
@@ -1029,6 +1069,9 @@ func (a *App) userHostsOK(in *Server) error {
 		for _, ip := range ips {
 			if a.panelHostIP(ip) {
 				return fmt.Errorf("%s: the panel host itself (or a loopback / link-local address) can't be one of your servers", h.what)
+			}
+			if userNetPrivate(ip) {
+				return fmt.Errorf("%s: a private / internal address (%s) can't be one of your servers: the panel would connect into its own network", h.what, ip)
 			}
 		}
 	}
@@ -1735,6 +1778,30 @@ func (s *Server2) tunnelLastJob(w http.ResponseWriter, r *http.Request) {
 func (s *Server2) jobCancel(w http.ResponseWriter, r *http.Request) {
 	var in struct{ ID string }
 	_ = readJSON(r, &in)
+	// the "job" guard also lets an account FOLLOW a benchmark someone else started on a route of
+	// theirs; cancelling needs the job's own tunnel or the job's owner
+	if user, admin := s.who(r); !admin {
+		j := s.app.jobs.get(in.ID)
+		if j == nil {
+			httpErr(w, 404, "job not found")
+			return
+		}
+		j.mu.Lock()
+		owner := j.Owner
+		j.mu.Unlock()
+		ok := (j.Tunnel != "" && s.tunnelVisible(user, admin, j.Tunnel)) || (owner != "" && owner == user)
+		if b := s.app.benchOfJob(in.ID); !ok && b != nil {
+			// a benchmark on a route of the account's OWN servers; a route of the admin's servers
+			// that only carries one of their tunnels can be followed, not stopped
+			s.app.store.View(func(st *State) {
+				ok = visible(user, admin, ownerOfLocked(st, b.Req.IranID)) && visible(user, admin, ownerOfLocked(st, b.Req.ForeignID))
+			})
+		}
+		if !ok {
+			httpErr(w, 404, "job not found")
+			return
+		}
+	}
 	j, err := s.app.jobs.cancel(in.ID)
 	if err != nil {
 		httpErr(w, 404, err.Error())

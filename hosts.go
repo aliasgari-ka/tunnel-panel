@@ -40,6 +40,16 @@ func streamLines(r io.Reader, buf *safeBuf, log func(string)) {
 			log(line)
 		}
 	}
+	if err := sc.Err(); err != nil {
+		// a line over the limit: say so and keep reading, or the writer (the script's stdout)
+		// blocks for ever on a pipe nobody reads and Run never returns
+		msg := "(output line too long - the rest of the output was not kept: " + err.Error() + ")"
+		buf.WriteLine(msg)
+		if log != nil {
+			log(msg)
+		}
+		_, _ = io.Copy(io.Discard, r)
+	}
 }
 
 type safeBuf struct {
@@ -71,6 +81,7 @@ func (LocalHost) Label() string { return "KH" }
 func (LocalHost) Run(ctx context.Context, script string, log func(string)) (string, error) {
 	cmd := exec.CommandContext(ctx, "bash", "-s")
 	cmd.Stdin = strings.NewReader(scriptPrelude + script)
+	cmd.WaitDelay = 10 * time.Second // a child that keeps the pipe open can't hold Run past ctx
 	pr, pw := io.Pipe()
 	cmd.Stdout = pw
 	cmd.Stderr = pw
@@ -237,10 +248,23 @@ func (h *SSHHost) sshConfig() (*ssh.ClientConfig, error) {
 		Timeout: 15 * time.Second,
 		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
 			fp := key.Type() + " " + base64.StdEncoding.EncodeToString(key.Marshal())
+			// h.srv may be a copy (the resource watcher, reach's cache): the pin is read from and
+			// written to the stored server too, or it was never kept and any later key was trusted
 			pinned := ""
-			h.store.View(func(*State) { pinned = h.srv.HostKey })
+			h.store.View(func(st *State) {
+				pinned = h.srv.HostKey
+				if x := h.store.serverLocked(st, h.srv.ID); x != nil && x.HostKey != "" {
+					pinned = x.HostKey
+				}
+			})
 			if pinned == "" {
-				_ = h.store.Update(func(*State) error { h.srv.HostKey = fp; return nil })
+				_ = h.store.Update(func(st *State) error {
+					h.srv.HostKey = fp
+					if x := h.store.serverLocked(st, h.srv.ID); x != nil && x.HostKey == "" {
+						x.HostKey = fp
+					}
+					return nil
+				})
 				return nil
 			}
 			if pinned != fp {

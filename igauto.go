@@ -35,6 +35,7 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -141,6 +142,26 @@ func igNoExit(S map[string]string) string {
 	return ""
 }
 
+var igHostPortRe = regexp.MustCompile(`^[A-Za-z0-9.:\[\]_-]{1,255}$`)
+
+// igProxyLine: the route ("proxyN") of the server's proxy line with this host and port, or "".
+// N counts physical lines, like the agent, the Proxies tab and the scan.
+func (a *App) igProxyLine(ctx context.Context, srv *Server, host, port string) string {
+	if !igHostPortRe.MatchString(host) || !igHostPortRe.MatchString(port) {
+		return ""
+	}
+	rc, lines, _ := a.igShell(ctx, srv, "awk -v h='"+host+"' -v p='"+port+"' '$2==h && $3==p {print NR; exit}' "+igProxyFile+" 2>/dev/null; echo __RC=0", 20*time.Second)
+	if rc != 0 {
+		return ""
+	}
+	for _, l := range lines {
+		if n, err := strconv.Atoi(strings.TrimSpace(l)); err == nil && n > 0 {
+			return "proxy" + strconv.Itoa(n)
+		}
+	}
+	return ""
+}
+
 // ---- the probe on the server
 
 // igAutoScript: L = Instagram's country on the users' route (3 tries), F = the agent's own fallback,
@@ -165,9 +186,11 @@ echo "R $(awk -F= '$1=="IG"{print $2}' "$D/routes" 2>/dev/null)"
 		s += `d=$(mktemp -d)
 ss -ltn 2>/dev/null | grep -q ':12371 ' && { echo "O $(cc -x socks5h://127.0.0.1:12371)" > "$d/o" & }
 i=0
-while read -r t h p u pw; do
-  [ -z "$t" ] && continue; i=$((i+1)); s=socks5h; [ "$t" = http ] && s=http
+while IFS= read -r ln || [ -n "$ln" ]; do
+  i=$((i+1)); read -r t h p u pw _ <<<"$ln"; [ -z "$t" ] && continue; s=socks5h; [ "$t" = http ] && s=http
+  case "$h" in \[*) ;; *:*) h="[$h]";; esac
   A=(-x "$s://$h:$p"); [ -n "$u" ] && [ "$u" != - ] && { [ "$pw" = - ] && pw=""; A+=(-U "$u:$pw"); }
+  [ "$t" = xray ] && A=(-x "socks5h://127.0.0.1:$((` + strconv.Itoa(igXoutTB) + `+i))")   # an Xray outbound: the router's test socket for line i (its config never reaches curl)
   ( c=$(cc "${A[@]}"); echo "P $i $h ${c:--} $(awk '{print $2}' "$R/pmus_$i" 2>/dev/null | head -c 12)" > "$d/p$i" ) &
 done < <(cat "$D/proxies" 2>/dev/null)
 i=0
@@ -824,21 +847,28 @@ func (a *App) igBorrowProxy(ctx context.Context, srv *Server) string {
 				continue
 			}
 			a.igForget(srv.ID)
+			// the line just added, by host AND port: another proxy of the server on the same
+			// host is not this one (it used to be deleted, and the numbers shifted under us)
+			route := a.igProxyLine(ctx, srv, f[1], f[2])
+			if route == "" {
+				continue
+			}
 			p, err := a.igAutoProbe(ctx, srv, true, "")
 			if err != nil {
 				return ""
 			}
 			for _, e := range p.Exits {
-				if e.Host == f[1] && strings.HasPrefix(e.Route, "proxy") {
-					if igRank(e, srv.Country) >= 0 {
-						a.igAutoLog(srv, "IG", "info", fmt.Sprintf("copied proxy %s from %s (%s reads %s)", k, d.Name, e.Route, e.CC))
-						return e.Route
-					}
-					// no good from here: take it out again
-					a.igRun(ctx, srv, []string{"proxy", "del", strings.TrimPrefix(e.Route, "proxy")}, "", 120, nil)
-					a.igForget(srv.ID)
+				if e.Route != route {
+					continue
+				}
+				if igRank(e, srv.Country) >= 0 {
+					a.igAutoLog(srv, "IG", "info", fmt.Sprintf("copied proxy %s from %s (%s reads %s)", k, d.Name, e.Route, e.CC))
+					return e.Route
 				}
 			}
+			// no good from here: take only this one out again
+			a.igRun(ctx, srv, []string{"proxy", "del", strings.TrimPrefix(route, "proxy")}, "", 120, nil)
+			a.igForget(srv.ID)
 		}
 	}
 	return ""
@@ -896,7 +926,7 @@ func (a *App) igAutoViewOf(id string) *igAutoView {
 }
 
 var igAutoSvcOK = map[string]bool{"IG": true, "GOOGLE": true, "YTM": true}
-var igAutoVia = regexp.MustCompile(`^(proxy|proxy[0-9]{1,2}|warp|warp6|ipv6|direct)$`)
+var igAutoVia = regexp.MustCompile(`^(proxy|proxy[1-9][0-9]?|warp|warp6|ipv6|direct)$`)
 
 // POST /api/igproxy/auto {id, svc, mode: auto|pin|off, via}
 // auto = the panel keeps it working (Instagram) / the agent's own guards (Google); pin = this exit

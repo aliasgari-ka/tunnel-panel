@@ -389,7 +389,7 @@ func TestGemPlace(t *testing.T) {
 			t.Errorf("%s offers no Gemini", c)
 		}
 	}
-	for _, c := range []string{"France", "Istanbul, Türkiye", "Helsinki, Finland", ""} {
+	for _, c := range []string{"France", "Istanbul, Türkiye", "Helsinki, Finland", "", "Miranda de Ebro, Spain", "Chinandega, Nicaragua", "Cubas de la Sagra, Spain"} {
 		if gemPlaceBad(c) {
 			t.Errorf("%q is served", c)
 		}

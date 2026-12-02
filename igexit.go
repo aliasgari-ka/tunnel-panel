@@ -669,7 +669,9 @@ func (a *App) igExCheck(ctx context.Context, srv *Server) bool {
 		bad, v, why := igExMarkV(srv.ID, k, r, v, why)
 		switch v {
 		case "ok":
-			if rec != nil && rec.Cur != "" && now.Unix() >= rec.Next {
+			// a WARP Want with no WARP account left on the server would "pass" on the server's
+			// own IP (the agent's no-WARP fallback): wait until the pool has built one again
+			if rec != nil && rec.Cur != "" && now.Unix() >= rec.Next && !(igIsWarp(rec.Want) && atoiOr(inf["warps"]) == 0) {
 				a.igExBack(ctx, srv, k, *rec)
 			}
 		case "bad":

@@ -235,7 +235,9 @@ RestartSec=5
 WantedBy=multi-user.target
 UNIT
 systemctl daemon-reload
-systemctl enable --now tp-agent
+systemctl enable tp-agent >/dev/null 2>&1
+# restart, not "enable --now": an agent already running would keep its old token and binary
+systemctl restart tp-agent
 sleep 2
 systemctl --no-pager --lines=5 status tp-agent || true
 echo "tp-agent installed — it should show as online in the panel within a few seconds."
