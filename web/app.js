@@ -857,15 +857,15 @@ async function viewRoutes(w) {
 
     // 3. the methods it doesn't run: folded, the ones on first, then by the last benchmark
     const cells = [];
-    STATE.methods.filter(m => m.id !== 'spoof').forEach(m => fams.forEach(f => { if (m.families.includes(f) && !inPaths.has(m.id + '|' + f)) cells.push({ mid: m.id, f, k: m.id + '|' + f, off: off.includes(m.id + '|' + f), b: measured(p, m.id, f) }); }));
+    STATE.methods.filter(m => m.id !== 'spoof').forEach(m => fams.forEach(f => { if (m.families.includes(f) && !inPaths.has(m.id + '|' + f)) cells.push({ mid: m.id, f, k: m.id + '|' + f, off: off.includes(m.id + '|' + f), hand: !!(t && t.hotStandby && (t.hsOff || []).includes(m.id + '|' + f)), b: measured(p, m.id, f) }); }));
     const score = (c) => c.b && c.b.x.ok ? c.b.pos : c.b && !c.b.x.skipped ? 500 : 900;
     cells.sort((a, b) => a.off - b.off || score(a) - score(b) || mTitle(a.mid).localeCompare(mTitle(b.mid)));
-    const nOn = cells.filter(c => !c.off).length;
+    const nOn = cells.filter(c => !c.off && !c.hand).length;
     const famAge = fams.map(f => { const r = benchOf(p, f); return `<span>${famName(f)}</span>: ${r ? `<span>measured</span> <span>${ageTxt(r.at)}</span>` : '<span>not measured yet</span>'}`; }).join(' · ');
     const others = cells.length ? `<details class="rx-sec rx-more"${it.pairOnly ? ' open' : ''}><summary><b>${t && t.active ? '<span>Other methods</span>' : '<span>Methods on this route</span>'}</b> <span class="count">${cells.length}</span> <span class="faint">${nOn} <span>on</span></span><span class="rx-chev">▾</span></summary>
       <div class="rx-paths">${cells.map(c => `<div class="rx-p${c.off ? ' left' : ''}"><span class="rx-i faint">${c.off ? '–' : '○'}</span>
-        <span class="rx-pm"><span class="rx-pn"><bdi>${esc(mTitle(c.mid))}</bdi> ${famChip(c.f)}</span>${c.off ? '<span class="rx-pq faint">off on this route</span>' : ''}</span>
-        <span class="rx-pb" title="the last benchmark">${benchTxt(c.b)}</span><span class="rx-pa">${sw(p, c.k, admin)}</span></div>`).join('')}</div>
+        <span class="rx-pm"><span class="rx-pn"><bdi>${esc(mTitle(c.mid))}</bdi> ${famChip(c.f)}</span>${c.off ? '<span class="rx-pq faint">off on this route</span>' : c.hand ? '<span class="rx-pq rx-hand">✋ <span>removed by hand from this tunnel — it does not run although the route allows it</span></span>' : ''}</span>
+        <span class="rx-pb" title="the last benchmark">${benchTxt(c.b)}</span><span class="rx-pa">${c.hand && !c.off ? `<button type="button" class="btn sm" data-hsrestore="${esc(c.k)}" title="allow it again: it starts as a new standby path, the users stay where they are">put back</button>` : ''}${sw(p, c.k, admin)}</span></div>`).join('')}</div>
       <div class="faint rt-leg">${famAge}</div></details>` : '';
 
     const notes = [];
@@ -895,6 +895,11 @@ async function viewRoutes(w) {
     input.disabled = true;
     try {
       skip = await api('/routes/skip', { iran: p.iran, foreign: p.foreign, method, family, skip: on });
+      if (!on && t && t.hotStandby && (t.hsOff || []).includes(v)) {
+        // removed by hand from this tunnel: switching it on here means "use it", so it is put back too
+        try { const r = await api('/tunnels/hsrestore', { ID: t.id, Path: v }); await loadAll(); if (r.job) openLog(t, r.job); } catch (er) { alertModal('Put back path', er.message); }
+        paint(); input.disabled = false; return;
+      }
       toast(on ? `${mTitle(method)} (${famName(family)}) left out on this route — running hot-standby tunnels stop it within seconds` : `${mTitle(method)} (${famName(family)}) is back on this route — running hot-standby tunnels start it within seconds`);
     } catch (er) { alertModal('Routes', er.message); } // the switch goes back to what is saved
     paint();
