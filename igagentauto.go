@@ -135,6 +135,15 @@ func (a *App) igAgentAutoPass() {
 		}
 		if st.IgAgentUpd != nil && st.IgAgentUpd.Sum == sum {
 			u = *st.IgAgentUpd
+			// the per-server waits are read below, outside the lock, while a hand-started
+			// update (igAgentNoted) writes them: a copy, not the store's own map
+			u.Srv = make(map[string]*IgAgentUpdSrv, len(st.IgAgentUpd.Srv))
+			for k, r := range st.IgAgentUpd.Srv {
+				if r != nil {
+					c := *r
+					u.Srv[k] = &c
+				}
+			}
 		}
 	})
 	if u.Sum == "" { // a new script: a fresh rollout

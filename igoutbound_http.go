@@ -387,8 +387,10 @@ func (a *App) igSubRefresh(ctx context.Context, id string) (*IgSub, []igOutSrvRe
 		}
 		for _, sid := range sub.Servers {
 			for _, x := range st.Servers {
-				// another account's subscription never writes to a machine it shares with the admin
-				if x.ID == sid && x.Igproxy && (ownerIsAdminLocked(st, sub.Owner) || !igSharedLocked(st, x)) {
+				// another account's subscription never writes to a machine it shares with the admin,
+				// nor to one taken from it (moved to another account after the subscription was added)
+				subAdmin := ownerIsAdminLocked(st, sub.Owner)
+				if x.ID == sid && x.Igproxy && visible(sub.Owner, subAdmin, x.Owner) && (subAdmin || !igSharedLocked(st, x)) {
 					tl = append(tl, x)
 				}
 			}

@@ -354,6 +354,7 @@ func (s *Server2) userDelete(w http.ResponseWriter, r *http.Request) {
 			return fmt.Errorf("no such account")
 		}
 		st.Users = keep
+		dropOwnerIgLocked(st, in.Username)
 		igBackupRetire(in.Username)
 		return nil
 	})
@@ -452,6 +453,38 @@ func renameOwnerLocked(st *State, from, to string) {
 	for _, t := range st.Tunnels {
 		if t.Owner == from {
 			t.Owner = to
+		}
+	}
+	// its IG subscriptions and last bulk runs: a new account given the old name must not get them
+	for _, x := range st.IgSubs {
+		if x.Owner == from {
+			x.Owner = to
+		}
+	}
+	for k, r := range st.IgRuns {
+		if u, act, ok := strings.Cut(k, "|"); ok && u == from {
+			delete(st.IgRuns, k)
+			st.IgRuns[igRunKey(to, act)] = r
+		}
+	}
+}
+
+// dropOwnerIgLocked forgets a deleted account's IG subscriptions and runs (its servers are
+// gone or given away already: a later account with the same name must not inherit them).
+func dropOwnerIgLocked(st *State, owner string) {
+	if owner == "" {
+		return
+	}
+	keep := st.IgSubs[:0]
+	for _, x := range st.IgSubs {
+		if x.Owner != owner {
+			keep = append(keep, x)
+		}
+	}
+	st.IgSubs = keep
+	for k := range st.IgRuns {
+		if u, _, ok := strings.Cut(k, "|"); ok && u == owner {
+			delete(st.IgRuns, k)
 		}
 	}
 }

@@ -514,10 +514,8 @@ func (s *Server2) igBackupList(w http.ResponseWriter, r *http.Request) {
 	if admin {
 		owners = []string{""}
 		s.app.store.View(func(st *State) {
-			for _, u := range st.Users {
-				if !isAdminRole(u.Role) {
-					owners = append(owners, u.Username)
-				}
+			for _, u := range st.Users { // admin accounts too: a server can belong to a second admin
+				owners = append(owners, u.Username)
 			}
 		})
 	}

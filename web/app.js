@@ -139,6 +139,38 @@ function methodEmuWarn(m, t) {
   return L(`runs under an emulator here (${s.name} is ARM) and fills the CPU — the panel never adds it by itself on this route; picked by hand it still runs`,
     `اینجا زیر شبیه‌ساز اجرا می‌شود (${s.name} پردازنده ARM دارد) و پردازنده را پر می‌کند — پنل خودش آن را روی این مسیر اضافه نمی‌کند؛ اگر دستی انتخابش کنید باز هم اجرا می‌شود`);
 }
+// a method that costs much CPU for what it carries on this route ("" = fine): a hint only, it
+// still runs when picked. Measured on the servers: TP Tunnel ~6-17 % of a core per 10 Mbps on
+// x86, Premium ~31-77 %, the GRE/ESP kernel methods almost nothing; x86-only cores under an
+// emulator on ARM (and the ARM-only Premium v1 core on x86) cost several times their own.
+function methodNotRec(m, irId, fgId) {
+  if (!m) return '';
+  const ir = serverById(irId), fg = fgId ? serverById(fgId) : { name: 'this panel host', arch: STATE.hostArch };
+  const arm = [ir, fg].find(x => x && archOf(x.arch) === 'arm64');
+  const x86 = [ir, fg].find(x => x && archOf(x.arch) === 'amd64');
+  if ((m.id === 'tpk' || m.id === 'tpk_rev' || m.id === 'premium') && arm) {
+    return L(`its core is x86-only: on ${arm.name} (ARM) it runs under an emulator and uses several times the CPU`,
+      `هستهٔ آن فقط برای x86 است: روی ${arm.name} (ARM) زیر شبیه‌ساز اجرا می‌شود و چند برابر پردازنده مصرف می‌کند`);
+  }
+  if (m.id === 'premium1' && x86) {
+    return L(`its core is ARM-only: on ${x86.name} it runs under an emulator and uses several times the CPU`,
+      `هستهٔ آن فقط برای ARM است: روی ${x86.name} زیر شبیه‌ساز اجرا می‌شود و چند برابر پردازنده مصرف می‌کند`);
+  }
+  if (m.id === 'premium') {
+    return L('uses the most CPU for each Mbps it carries (measured: 2-5× TP Tunnel, many times GRE)',
+      'برای هر مگابیت بیشترین پردازنده را مصرف می‌کند (اندازه‌گیری‌شده: ۲ تا ۵ برابر تی‌پی تانل)');
+  }
+  if (m.id === 'bp_pckturbo') {
+    return L('about twice the CPU of PCK + KCP/FEC multi-link; worth it only on a lossy route',
+      'حدود دو برابر نسخهٔ معمولی پردازنده مصرف می‌کند؛ فقط روی مسیر پرافت ارزش دارد');
+  }
+  return '';
+}
+const notRecTxt = () => L('not recommended', 'پیشنهاد نمی‌شود');
+const notRecChip = (mid, irId, fgId) => {
+  const w = methodNotRec(STATE.methods.find(x => x.id === mid), irId, fgId);
+  return w ? ` <span class="chip nrec" title="${esc(w)}" data-notr>${notRecTxt()}</span>` : '';
+};
 const serverById = (id) => STATE.servers.find(s => s.id === id) || (STATE.shared || []).find(s => s.id === id);
 // the tunnel's own servers when they're shared ones (the pickers list only the user's servers)
 const sharedOpts = (role, cur) => (STATE.shared || []).filter(s => s.id === cur && (s.role || 'iran') === role).map(s => `<option value="${s.id}" selected>${esc(serverLabel(s))} · shared</option>`).join('');
@@ -851,7 +883,7 @@ async function viewRoutes(w) {
       const nOk = rows.filter(r => r.icon === '✓').length;
       paths = rows.length ? `<section class="rx-sec"><div class="rx-sh"><b>${t.hotStandby ? '⚡ <span>Paths kept ready</span>' : '<span>Path</span>'}</b>${t.hotStandby ? `<span class="count">${nOk}/${rows.length} <span>working</span></span>` : ''}</div>
         <div class="rx-paths">${rows.map(r => `<div class="rx-p ${r.cls}"><span class="rx-i">${r.icon}</span>
-          <span class="rx-pm"><span class="rx-pn"><bdi>${esc(mTitle(r.mid))}</bdi> ${famChip(r.f)}${r.pin ? ' <span class="faint">📌 <span>chosen</span></span>' : ''}</span><span class="rx-pq">${r.line}</span></span>
+          <span class="rx-pm"><span class="rx-pn"><bdi>${esc(mTitle(r.mid))}</bdi> ${famChip(r.f)}${notRecChip(r.mid, p.iran, p.foreign)}${r.pin ? ' <span class="faint">📌 <span>chosen</span></span>' : ''}</span><span class="rx-pq">${r.line}</span></span>
           <span class="rx-pb" title="the last benchmark">${benchTxt(r.bench)}</span><span class="rx-pa">${r.act}${t.hotStandby ? sw(p, r.k, admin) : ''}</span></div>`).join('')}</div>${t.hotStandby ? hsOffFold(t) : ''}</section>` : '';
     }
 
@@ -864,7 +896,7 @@ async function viewRoutes(w) {
     const famAge = fams.map(f => { const r = benchOf(p, f); return `<span>${famName(f)}</span>: ${r ? `<span>measured</span> <span>${ageTxt(r.at)}</span>` : '<span>not measured yet</span>'}`; }).join(' · ');
     const others = cells.length ? `<details class="rx-sec rx-more"${it.pairOnly ? ' open' : ''}><summary><b>${t && t.active ? '<span>Other methods</span>' : '<span>Methods on this route</span>'}</b> <span class="count">${cells.length}</span> <span class="faint">${nOn} <span>on</span></span><span class="rx-chev">▾</span></summary>
       <div class="rx-paths">${cells.map(c => `<div class="rx-p${c.off ? ' left' : ''}"><span class="rx-i faint">${c.off ? '–' : '○'}</span>
-        <span class="rx-pm"><span class="rx-pn"><bdi>${esc(mTitle(c.mid))}</bdi> ${famChip(c.f)}</span>${c.off ? '<span class="rx-pq faint">off on this route</span>' : c.hand ? '<span class="rx-pq rx-hand">✋ <span>removed by hand from this tunnel — it does not run although the route allows it</span></span>' : ''}</span>
+        <span class="rx-pm"><span class="rx-pn"><bdi>${esc(mTitle(c.mid))}</bdi> ${famChip(c.f)}${notRecChip(c.mid, p.iran, p.foreign)}</span>${c.off ? '<span class="rx-pq faint">off on this route</span>' : c.hand ? '<span class="rx-pq rx-hand">✋ <span>removed by hand from this tunnel — it does not run although the route allows it</span></span>' : ''}</span>
         <span class="rx-pb" title="the last benchmark">${benchTxt(c.b)}</span><span class="rx-pa">${c.hand && !c.off ? `<button type="button" class="btn sm" data-hsrestore="${esc(c.k)}" title="allow it again: it starts as a new standby path, the users stay where they are">put back</button>` : ''}${sw(p, c.k, admin)}</span></div>`).join('')}</div>
       <div class="faint rt-leg">${famAge}</div></details>` : '';
 
@@ -2647,7 +2679,7 @@ function manageTunnel(t) {
   const pick = () => { const [mid, fam] = selEl.value.split('|'); return { mid, fam, x: STATE.methods.find(y => y.id === mid) }; };
   // the family switch fills the list with that family's methods (keeping the method when it exists there too)
   const fill = (fam, want) => {
-    selEl.innerHTML = groupedOptions(choices.filter(c => c.fam === fam).map(c => c.m), x => { const v = `${x.id}|${fam}`; return `<option value="${v}"${x.id === want ? ' selected' : ''}>${esc(x.title)} · ${esc(x.encrypt)}${methodMissing(x, t) ? ' ⚠ core missing' : ''}${methodEmuWarn(x, t) ? ' ' + L('⚠ emulated on ARM', '⚠ شبیه‌سازی روی ARM') : ''}${x.id === t.active && fam === t.family ? ' ✓ running' : ''}</option>`; });
+    selEl.innerHTML = groupedOptions(choices.filter(c => c.fam === fam).map(c => c.m), x => { const v = `${x.id}|${fam}`; return `<option value="${v}"${x.id === want ? ' selected' : ''}>${esc(x.title)} · ${esc(x.encrypt)}${methodMissing(x, t) ? ' ⚠ core missing' : ''}${methodNotRec(x, t.serverId, t.foreignId) ? ' · ' + notRecTxt() : ''}${methodEmuWarn(x, t) ? ' ' + L('⚠ emulated on ARM', '⚠ شبیه‌سازی روی ARM') : ''}${x.id === t.active && fam === t.family ? ' ✓ running' : ''}</option>`; });
     $$('[data-fams] button', m).forEach(b => b.classList.toggle('on', b.dataset.f === fam));
   };
   fill(sel.split('|')[1] || t.family, sel.split('|')[0]);
@@ -2656,9 +2688,10 @@ function manageTunnel(t) {
   const refresh = () => {
     const { mid, fam, x } = pick(); descEl.textContent = x ? x.desc : '';
     const miss = methodMissing(x, t), emu = methodEmuWarn(x, t);
-    warnEl.hidden = !miss && !emu;
-    if (miss || emu) {
-      warnEl.textContent = [miss, emu ? x.title + ' ' + emu : ''].filter(Boolean).map(w => '⚠ ' + w).join('\n');
+    const nr = emu ? '' : methodNotRec(x, t.serverId, t.foreignId); // the emulator note says it already
+    warnEl.hidden = !miss && !emu && !nr;
+    if (miss || emu || nr) {
+      warnEl.textContent = [miss, emu ? x.title + ' ' + emu : '', nr ? notRecTxt() + ': ' + nr : ''].filter(Boolean).map(w => '⚠ ' + w).join('\n');
     }
     const runs = t.active === mid && t.family === fam;
     applyBtn.hidden = runs; $('[data-now]', m).hidden = !runs;
