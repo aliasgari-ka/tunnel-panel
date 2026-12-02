@@ -158,3 +158,108 @@ func TestBenchClearDuringRunStaysCleared(t *testing.T) {
 		}
 	})
 }
+
+// A route that passes only a few protocols: the automatic run of every method measured the
+// same 18 dead methods each week (half an hour, hundreds of MB). After benchGiveUp failed
+// measurements in a row with nothing passing, it leaves a method out — for a month, and never
+// one that worked, was only skipped, or failed for another reason.
+func TestBenchGivesUpOnMethodsThatNeverPass(t *testing.T) {
+	now := time.Now().Unix()
+	dead := "deployed, but no traffic passes the tunnel"
+	for name, c := range map[string]struct {
+		r    BenchResult
+		want bool
+	}{
+		"failed every time":       {BenchResult{Method: "wg", Error: dead, Fails: benchGiveUp, At: now - 3600}, true},
+		"failed twice":            {BenchResult{Method: "wg", Error: dead, Fails: benchGiveUp - 1, At: now - 3600}, false},
+		"works":                   {BenchResult{Method: "wg", OK: true, Fails: 0, At: now}, false},
+		"only skipped":            {BenchResult{Method: "wg", Skipped: true, Error: dead, Fails: 9, At: now}, false},
+		"a start error":           {BenchResult{Method: "wg", Error: "install failed: apt", Fails: 9, At: now}, false},
+		"a month on: tried again": {BenchResult{Method: "wg", Error: dead, Fails: 9, At: now - int64(benchGiveUpRetry.Seconds()) - 60}, false},
+	} {
+		if got := benchGivenUp(c.r, now); got != c.want {
+			t.Errorf("%s: given up = %v, want %v", name, got, c.want)
+		}
+	}
+	// the count: one more than before; a result saved before the count was kept takes it from the saved runs
+	earlier := []BenchResult{{Method: "wg", Error: dead, Fails: 2}, {Method: "gre", Error: dead}, {Method: "frp", OK: true}, {Method: "icmp", Skipped: true, Error: "x"}}
+	streak := map[string]int{"gre": 3, "frp": 5}
+	for mid, want := range map[string]int{"wg": 2, "gre": 3, "frp": 0, "icmp": 0, "new": 0} {
+		if got := benchFailsBefore(earlier, streak, mid); got != want {
+			t.Errorf("fails before, %s: %d, want %d", mid, got, want)
+		}
+	}
+	if got := benchFailsBefore([]BenchResult{{Method: "gre", Error: dead}}, nil, "gre"); got != 1 {
+		t.Errorf("an old failed result with no saved runs counts once: %d", got)
+	}
+}
+
+func TestBenchFailStreaksFromSavedRuns(t *testing.T) {
+	dataDir = t.TempDir()
+	st, _ := LoadStore(dataDir)
+	bad := func(m string, at int64) BenchResult {
+		return BenchResult{Method: m, Error: "no traffic passes", At: at}
+	}
+	_ = st.Update(func(s *State) error {
+		s.BenchHistory = []BenchRecord{
+			{IranID: "ir", ForeignID: "k", Family: "v4", At: 100, Results: []BenchResult{bad("wg", 90), {Method: "gre", OK: true, At: 91}, bad("frp", 92)}},
+			{IranID: "ir", ForeignID: "k", Family: "v4", At: 200, Results: []BenchResult{bad("wg", 190), bad("gre", 191), bad("frp", 92)}}, // frp carried
+			{IranID: "ir", ForeignID: "k", Family: "v6", At: 250, Results: []BenchResult{bad("wg", 240)}},                                  // another family
+			{IranID: "ir", ForeignID: "k", Family: "v4", At: 300, Results: []BenchResult{bad("wg", 290), bad("gre", 191), bad("frp", 92), {Method: "icmp", Skipped: true}}},
+		}
+		return nil
+	})
+	got := (&App{store: st}).benchFailStreaks("ir", "k", "v4")
+	if got["wg"] != 3 || got["gre"] != 1 || got["frp"] != 1 || got["icmp"] != 0 {
+		t.Fatalf("streaks: %v", got)
+	}
+}
+
+// A panel update waits for the running jobs to end. The automatic benchmark's runs follow one
+// another (each up to half an hour), so the update never got its turn: while one waits, no
+// automatic run starts, and a running one ends after the method it is measuring.
+func TestAutoBenchMakesWayForPanelUpdate(t *testing.T) {
+	gate := make(chan struct{})
+	ir, kh := &h2Host{name: "ir"}, &h2Host{name: "kh"}
+	ir.fn = func(_ context.Context, s string) (string, error, bool) {
+		if strings.Contains(s, "probe bw") {
+			<-gate
+		}
+		return "", nil, false
+	}
+	tn := &Tunnel{ID: "t1", Name: "one", ServerID: "ir", ForeignID: "kh", Family: "v4", Ports: "443", Index: 1, Active: "gre", Selected: "gre"}
+	a, st := h2App(t, tn, ir, kh)
+	defer updWaiting.Store(false)
+
+	// 1. no new automatic run
+	updWaiting.Store(true)
+	if len(a.dueRoutes(24*time.Hour)) == 0 {
+		t.Fatal("setup: the route should be due")
+	}
+	a.autoBenchRound()
+	if n := a.jobs.runningCount(); n != 0 || len(a.benchFailList()) != 0 {
+		t.Fatalf("an automatic run started while an update waits: %d job(s), fails %v", n, a.benchFailList())
+	}
+	// 2. a running automatic run stops after the method it is on; a hand-started one goes on
+	for _, auto := range []bool{true, false} {
+		updWaiting.Store(false)
+		gate = make(chan struct{})
+		_ = st.Update(func(s *State) error { s.BenchHistory = nil; return nil })
+		a.setBench("ir", "kh", "v4", nil)
+		j, err := a.Bench(BenchRequest{IranID: "ir", ForeignID: "kh", Family: "v4", Methods: []string{"gre", "wg"}, Auto: auto})
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(300 * time.Millisecond) // the first method is being measured
+		updWaiting.Store(true)
+		close(gate)
+		waitJob(t, j)
+		n := len(a.benchResults("ir", "kh", "v4"))
+		if auto && n != 1 {
+			t.Errorf("automatic run: %d methods measured, want 1 (then way for the update)", n)
+		}
+		if !auto && n != 2 {
+			t.Errorf("run started by hand: %d methods measured, want both", n)
+		}
+	}
+}

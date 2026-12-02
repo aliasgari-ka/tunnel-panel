@@ -171,6 +171,9 @@ func (a *App) autoBenchRound() {
 		return
 	}
 	for _, r := range a.dueRoutes(every) {
+		if updWaiting.Load() {
+			return // a panel update waits for the jobs to end: no new run before it is in
+		}
 		if a.jobs.slotHolder(benchSlots(r.iran, r.foreign)) != "" {
 			continue // a benchmark (or failback check) is on one of its servers: next round
 		}

@@ -88,6 +88,11 @@ type updAsset struct {
 
 var updMu sync.Mutex // one check/install at a time
 var updChecking atomic.Bool
+
+// updWaiting: the last check found a release to install and only running jobs in its way. The
+// automatic benchmark then starts no new run and ends the one it is in after the method being
+// measured (bench.go): its runs follow one another, so the update never found the panel idle.
+var updWaiting atomic.Bool
 var updReport atomic.Bool // this start follows an automatic install: Repair reports to the admin chat
 
 func updDir() string { return filepath.Join(dataDir, "update") }
@@ -201,6 +206,7 @@ func (a *App) autoUpdateCheck() (string, error) {
 	defer updChecking.Store(false)
 	a.updCollect() // apply.sh writes its result a minute after the restart
 	note, err := a.updCheckOnce()
+	updWaiting.Store(err == nil && strings.Contains(note, "waiting: "))
 	a.updSet(func(u *AutoUpdate) {
 		u.LastCheck, u.Note, u.CheckErr = time.Now().Unix(), note, err != nil
 		if err != nil {

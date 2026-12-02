@@ -2079,7 +2079,7 @@ func (s *Server2) benchStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, map[string]any{"hours": int(every.Hours()), "set": set.AutoBench, "fullEvery": autoBenchFull,
-		"autoMB": autoBenchMB, "maxMB": benchMaxMB, "now": time.Now().Unix(), "routes": routes, "fails": fails})
+		"autoMB": autoBenchMB, "maxMB": benchMaxMB, "giveUp": benchGiveUp, "now": time.Now().Unix(), "routes": routes, "fails": fails})
 }
 
 // benchAuto sets only the automatic benchmark's interval (the page's schedule editor; the
