@@ -398,7 +398,21 @@ func (a *App) wpCheck(ctx context.Context, srv *Server) {
 	if ig.Cur != "" && !ig.Off {
 		igWant = ig.Want // Instagram sits on another exit and goes back to Want
 	}
-	carry, spare, g, used := wpNeed(inf, igWant)
+	// Google / YouTube Music / the other services waiting to go back to a WARP route (igexit.go
+	// moved them while it failed) still need the pool: without this the night trim removed every
+	// WARP and the ladder later moved them "back" onto a server with none (= its own IP)
+	need := make(map[string]string, len(inf)+4)
+	for k, v := range inf {
+		need[k] = v
+	}
+	a.store.View(func(st *State) {
+		for svc, rec := range st.IgAuto[srv.ID] {
+			if svc != "IG" && rec != nil && !rec.Off && rec.Cur != "" && igIsWarp(rec.Want) && !igIsWarp(need[strings.ToLower(svc)]) {
+				need[strings.ToLower(svc)] = rec.Want
+			}
+		}
+	})
+	carry, spare, g, used := wpNeed(need, igWant)
 	d, err := a.igWarps(ctx, srv)
 	if err != nil {
 		return

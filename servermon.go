@@ -93,7 +93,8 @@ func sshAddr(s *Server) string {
 	if port == 0 {
 		port = 22
 	}
-	return net.JoinHostPort(host, strconv.Itoa(port))
+	// an SSH address typed as "[2001:db8::5]" is stored as typed: JoinHostPort adds its own brackets
+	return net.JoinHostPort(strings.Trim(strings.TrimSpace(host), "[]"), strconv.Itoa(port))
 }
 
 // tcpUp tries addr up to tries times, pause apart; it reports the time of the first failure.

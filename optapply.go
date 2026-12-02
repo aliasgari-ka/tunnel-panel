@@ -481,10 +481,20 @@ func (a *App) optRebuildPaths(ctx context.Context, j *Job, srv *Server, ir, kh H
 					return err
 				}
 				moved := movedOpts(np.Opts, to.Options[m.ID], pt.Options[m.ID])
-				_ = a.store.Update(func(*State) error {
+				_ = a.store.Update(func(st *State) error {
 					for i := range to.Paths {
 						if to.Paths[i].Index == np.Index {
 							to.Paths[i].Opts = moved
+						}
+					}
+					// "to" is often a copy (optApplyHS, portEditRun): the stored tunnel keeps the
+					// moved port too, or the panel neither guards it (iranPorts / portClash) nor
+					// starts from it on the next rebuild
+					if t := a.store.tunnelLocked(st, to.ID); t != nil && t != to {
+						for i := range t.Paths {
+							if t.Paths[i].Index == np.Index && t.Paths[i].Method == np.Method && t.Paths[i].Family == np.Family {
+								t.Paths[i].Opts = moved
+							}
 						}
 					}
 					return nil

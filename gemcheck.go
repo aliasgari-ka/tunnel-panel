@@ -106,9 +106,15 @@ var gemNoGeminiPlaces = []string{"iran", "russia", "china", "belarus", "cuba", "
 
 // gemPlaceBad: Google places the exit in a country without Gemini.
 func gemPlaceBad(place string) bool {
+	// the country is the last part ("Tehran Province, Iran"); a whole-word match, so "Miranda de
+	// Ebro, Spain" or "Chinandega, Nicaragua" are not read as Iran / China
 	low := strings.ToLower(place)
+	if i := strings.LastIndex(low, ","); i >= 0 {
+		low = low[i+1:]
+	}
+	low = strings.TrimSpace(low)
 	for _, c := range gemNoGeminiPlaces {
-		if strings.Contains(low, c) {
+		if low == c {
 			return true
 		}
 	}

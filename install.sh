@@ -14,17 +14,29 @@ TLS=""
 IPSSL=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --port) PORT="$2"; shift 2;;
-    --agent-port) AGENT_PORT="$2"; shift 2;;
+    --port) PORT="$2"; PORT_SET=1; shift 2;;
+    --agent-port) AGENT_PORT="$2"; AGENT_SET=1; shift 2;;
     --ref) REF="$2"; shift 2;;
-    --domain) TLS="$2"; shift 2;;        # Let's Encrypt cert for this domain (needs 80+443)
+    --domain) TLS="$2"; TLS_SET=1; shift 2;;        # Let's Encrypt cert for this domain (needs 80+443)
     --ip-ssl) IPSSL=1; shift;;           # trusted cert for this server's IP via sslip.io
-    --self-signed|--https) TLS="self"; shift;;
-    --http) TLS=""; shift;;
+    --self-signed|--https) TLS="self"; TLS_SET=1; shift;;
+    --http) TLS=""; TLS_SET=1; shift;;
     *) echo "unknown arg: $1"; exit 1;;
   esac
 done
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
+
+# An update (the unit exists) keeps the current panel port, agent port and domain unless a flag
+# says otherwise: Iran agents dial the agent port baked into their own unit, and a re-run without
+# a terminal used to fall back to 8088 / 7020 / plain HTTP and cut them off.
+UNITF=/etc/systemd/system/tunnel-panel.service
+CUR_PORT=$(sed -n 's/.*--addr [^ ]*:\([0-9][0-9]*\).*/\1/p' "$UNITF" 2>/dev/null | head -1)
+CUR_AGENT=$(sed -n 's/.*--agent-addr [^ ]*:\([0-9][0-9]*\).*/\1/p' "$UNITF" 2>/dev/null | head -1)
+CUR_TLS=$(sed -n 's/.*--tls "\([^"]*\)".*/\1/p' "$UNITF" 2>/dev/null | head -1)
+[ -z "${AGENT_SET:-}" ] && [ -n "$CUR_AGENT" ] && AGENT_PORT="$CUR_AGENT"
+if [ -z "${TLS_SET:-}" ] && [ "$IPSSL" = 0 ] && [ -n "$CUR_TLS" ] && { [ ! -r /dev/tty ] || [ -n "${TP_NONINTERACTIVE:-}" ]; }; then
+  TLS="$CUR_TLS"   # no terminal to ask: keep the domain
+fi
 
 # No address given: ask which domain(s) the panel should answer on over HTTPS (Let's
 # Encrypt, renewed automatically); an update keeps the current one when you press Enter.
@@ -55,6 +67,8 @@ if [ "$IPSSL" = 1 ]; then
 fi
 # With a real domain, the panel serves HTTPS on 443 (+80 for the ACME challenge).
 if [ -n "$TLS" ] && [ "$TLS" != "self" ]; then PORT=443; fi
+# the same kind of address as before (same domain / both plain): keep the panel's own port
+[ -z "${PORT_SET:-}" ] && [ -n "$CUR_PORT" ] && [ "$TLS" = "$CUR_TLS" ] && PORT="$CUR_PORT"
 
 ARCH=amd64; case "$(uname -m)" in aarch64|arm64) ARCH=arm64;; x86_64) ARCH=amd64;; *) echo "unsupported arch $(uname -m)"; exit 1;; esac
 DEST=/usr/local/bin/tunnel-panel

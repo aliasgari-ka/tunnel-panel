@@ -299,10 +299,18 @@ func (a *App) autoSetup(ctx context.Context, srv *Server, h Host) {
 	// (pre-installing all of them made a tunnel with 4 chosen paths install every method);
 	// "Install packages" on the server still pre-installs everything
 	// (on its own: apt can take longer than the setup's budget)
+	// on a pooled connection of its own: the connection test closes h as soon as the setup
+	// returns, which cut this install off mid-way
 	go func() {
 		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Minute)
 		defer cancel()
-		_, _ = h.Run(pctx, basePkgScript, nil)
+		ph := h
+		if cur := a.store.Server(srv.ID); cur != nil {
+			if rh, _, err := a.reach(pctx, cur, nil); err == nil {
+				ph = rh
+			}
+		}
+		_, _ = ph.Run(pctx, basePkgScript, nil)
 		// after the packages (they bring iptables), over its own connection: the caller
 		// (a connection test) closes h once its own setup is done
 		a.ensureAbuseGuard(pctx, srv, nil, nil)
