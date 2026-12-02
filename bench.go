@@ -25,9 +25,11 @@ type BenchRequest struct {
 	// method", see benchplan.go); without it a run of every method skips them
 	All bool `json:"all,omitempty"`
 	// Auto: started by the automatic benchmark (autobench.go), not by someone on the page
-	Auto    bool `json:"-"`
-	Seconds int  `json:"seconds"` // throughput probe length per method (default 5)
-	MaxMB   int  `json:"maxMB"`   // and at most this much per direction (0 = no cap)
+	Auto bool `json:"-"`
+	// started: when the run began measuring (unix; set by bench, saved as BenchRecord.Start)
+	started int64
+	Seconds int `json:"seconds"` // throughput probe length per method (default 5)
+	MaxMB   int `json:"maxMB"`   // and at most this much per direction (0 = no cap)
 }
 
 // BenchResult is one method's measured quality on the route.
@@ -97,7 +99,7 @@ const benchHistoryMax = 120
 // recordBench saves a finished run: which Iran server was tested against which foreign
 // server, when, and the ranked results.
 func (a *App) recordBench(req BenchRequest, rs []BenchResult, full bool) {
-	rec := BenchRecord{ID: newID(), At: time.Now().Unix(), IranID: req.IranID, ForeignID: req.ForeignID,
+	rec := BenchRecord{ID: newID(), At: time.Now().Unix(), Start: req.started, IranID: req.IranID, ForeignID: req.ForeignID,
 		Family: req.Family, Results: rs, Full: full, Auto: req.Auto, IranName: serverName(a, req.IranID), ForeignName: "this panel host"}
 	a.benchMu.Lock()
 	delete(a.benchFails, benchKey(req.IranID, req.ForeignID, req.Family))
@@ -106,12 +108,61 @@ func (a *App) recordBench(req BenchRequest, rs []BenchResult, full bool) {
 		rec.ForeignName = serverName(a, req.ForeignID)
 	}
 	_ = a.store.Update(func(st *State) error {
-		st.BenchHistory = append(st.BenchHistory, rec)
-		if n := len(st.BenchHistory); n > benchHistoryMax {
-			st.BenchHistory = st.BenchHistory[n-benchHistoryMax:]
-		}
+		st.BenchHistory = benchHistoryTrim(append(st.BenchHistory, rec), func(id string) bool {
+			if id == "" {
+				return true // this panel host
+			}
+			for _, s := range st.Servers {
+				if s.ID == id {
+					return true
+				}
+			}
+			return false
+		})
 		return nil
 	})
+}
+
+// benchHistoryTrim drops the oldest saved runs over benchHistoryMax, but never a route's
+// newest run nor its newest run of every method (per address family; server(id) = the server
+// still exists). The list is one for all routes: cut by age alone, the daily runs of many
+// routes pushed a route's weekly full run out within days — the automatic benchmark then
+// took the route as never fully measured and ran every method each interval instead of
+// weekly — and a route measured once lost its results at the next restart.
+func benchHistoryTrim(h []BenchRecord, server func(id string) bool) []BenchRecord {
+	if len(h) <= benchHistoryMax {
+		return h
+	}
+	keep := map[int]bool{}
+	newest, full := map[string]int{}, map[string]int{}
+	for i, r := range h {
+		if !server(r.IranID) || !server(r.ForeignID) {
+			continue
+		}
+		k := benchKey(r.IranID, r.ForeignID, r.Family)
+		if j, ok := newest[k]; !ok || h[j].At <= r.At {
+			newest[k] = i
+		}
+		if j, ok := full[k]; r.Full && (!ok || h[j].At <= r.At) {
+			full[k] = i
+		}
+	}
+	for _, i := range newest {
+		keep[i] = true
+	}
+	for _, i := range full {
+		keep[i] = true
+	}
+	drop := len(h) - benchHistoryMax
+	out := make([]BenchRecord, 0, benchHistoryMax)
+	for i, r := range h {
+		if drop > 0 && !keep[i] {
+			drop--
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 // BenchFail is a benchmark of a route that measured nothing: it couldn't start, a server was
@@ -290,7 +341,7 @@ func (a *App) runningToMeasure(iran, foreign, fam string) ([]string, string, err
 		out = append(out, m)
 	}
 	if len(out) == 0 {
-		return nil, "", fmt.Errorf("only Golden-GRE runs over %s on this route, and a test copy can't run beside it (it would take the live tunnel's DNS packets) — nothing to measure now", famName(fam))
+		return nil, "", benchNothingError{fmt.Sprintf("only Golden-GRE runs over %s on this route, and a test copy can't run beside it (it would take the live tunnel's DNS packets) — nothing to measure now", famName(fam))}
 	}
 	if golden {
 		return out, "Golden-GRE not measured: a tunnel runs it on this route and a test copy would take its DNS packets (its earlier result stays)", nil
@@ -325,10 +376,40 @@ func (a *App) Bench(req BenchRequest) (*Job, error) {
 		req.Family = "v4"
 	}
 	j, err := a.bench(srv, req)
-	if err != nil && j == nil && !errors.Is(err, errBenchBusy) {
+	if err != nil && j == nil && !errors.Is(err, errBenchBusy) && !errors.Is(err, errBenchNothing) {
 		a.benchFailed(req, err.Error())
 	}
 	return j, err
+}
+
+// errBenchNothing: the route has nothing a run of the running methods could measure now (only
+// Golden-GRE runs there). Said to whoever asked, but not a failed benchmark of the route: saved
+// as one, the daily automatic run painted a healthy Golden-GRE route red on the page, again
+// each day. errors.Is(err, errBenchNothing).
+var errBenchNothing = errors.New("nothing to measure on this route now")
+
+type benchNothingError struct{ msg string }
+
+func (e benchNothingError) Error() string        { return e.msg }
+func (e benchNothingError) Is(target error) bool { return target == errBenchNothing }
+
+// benchClear empties the saved runs and everything kept beside them: the results in memory
+// (failover and hot standby kept ranking by them), the routes' "last attempt measured nothing",
+// and — by the generation — the earlier results a running benchmark holds to carry over (it
+// wrote the cleared results back into memory and into the new history when it finished).
+func (a *App) benchClear() {
+	_ = a.store.Update(func(st *State) error { st.BenchHistory = nil; return nil })
+	a.benchMu.Lock()
+	a.benchRes = nil
+	a.benchFails = nil
+	a.benchGen++
+	a.benchMu.Unlock()
+}
+
+func (a *App) benchGeneration() int {
+	a.benchMu.Lock()
+	defer a.benchMu.Unlock()
+	return a.benchGen
 }
 
 // errBenchBusy: another benchmark holds a server of the route (not a failure of this route);
@@ -444,8 +525,10 @@ func (a *App) bench(srv *Server, req BenchRequest) (*Job, error) {
 		// Routes page, failover and hot standby read the latest run as the whole picture
 		// (and so does a full run cut short — cancelled or out of time: its few new results
 		// replaced the whole route's, and hot standby / failover then had 5 methods of 20)
+		gen := a.benchGeneration()
 		earlier := a.benchResults(req.IranID, req.ForeignID, req.Family)
 		earlierAt := a.lastBenchAt(req.IranID, req.ForeignID, req.Family)
+		req.started = time.Now().Unix()
 		keepEarlier := len(req.Methods) > 0
 		measured := 0 // methods actually deployed and measured in this run
 		for i, m := range cands {
@@ -457,19 +540,17 @@ func (a *App) bench(srv *Server, req BenchRequest) (*Job, error) {
 				r.Kind = "l3"
 			}
 			j.log("── [%d/%d] %s ──", i+1, len(cands), m.Title)
+			if earlier != nil && a.benchGeneration() != gen {
+				earlier = nil // the history was cleared while this ran: nothing from before it comes back
+			}
 			if why, ok := left[m.ID]; ok {
-				if why == benchRouteOff {
-					// its earlier result stays (a run that measured it on purpose said whether it works)
-					if e := benchEarlier(earlier, earlierAt, m.ID); e != nil {
-						j.log("   skipped: left out on this route (Routes page) — keeps its earlier result")
-						out = append(out, *e)
-						continue
-					}
-					why = "excluded on this route"
+				lr, kept := benchLeftOut(r, why, earlier, earlierAt)
+				if kept {
+					j.log("   skipped: %s — keeps its earlier result", why)
+				} else {
+					j.log("   skipped: %s", lr.Error)
 				}
-				r.Skipped, r.Error = true, why
-				j.log("   skipped: %s", why)
-				out = append(out, r)
+				out = append(out, lr)
 				continue
 			}
 			if m.ID == "spoof" {
@@ -545,6 +626,9 @@ func (a *App) bench(srv *Server, req BenchRequest) (*Job, error) {
 			partial := withEarlier(append([]BenchResult(nil), out...), earlier, earlierAt)
 			rankBench(partial)
 			a.setBench(req.IranID, req.ForeignID, req.Family, partial)
+		}
+		if a.benchGeneration() != gen {
+			earlier = nil
 		}
 		if keepEarlier || ctx.Err() != nil {
 			out = withEarlier(out, earlier, earlierAt)

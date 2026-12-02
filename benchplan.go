@@ -104,6 +104,23 @@ const benchOptIn = "measured only when picked: \"Every method\", or a tunnel of 
 // benchRouteOff is the reason a method left out on the route has in a plan without all.
 const benchRouteOff = "left out on this route (Routes page)"
 
+// benchLeftOut is the result of a method a run of every method leaves out (why: its plan's
+// reason). Its earlier measured result stays, with its own time: the reason is one of the
+// moment (left out on the route, a tunnel runs Golden-GRE there, measured only when picked),
+// and a "skipped" saved over a real measurement took the method's numbers from the page, from
+// failover and from hot standby — the weekly automatic run did that to the Golden-GRE the
+// users were on. kept = false: it was never measured, r comes back as skipped with the reason.
+func benchLeftOut(r BenchResult, why string, earlier []BenchResult, earlierAt int64) (BenchResult, bool) {
+	if e := benchEarlier(earlier, earlierAt, r.Method); e != nil {
+		return *e, true
+	}
+	if why == benchRouteOff {
+		why = "excluded on this route"
+	}
+	r.Skipped, r.Error = true, why
+	return r, false
+}
+
 // benchEarlier: method mid's result in the route's earlier results (nil = none).
 func benchEarlier(earlier []BenchResult, at int64, mid string) *BenchResult {
 	for _, r := range earlier {

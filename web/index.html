@@ -1283,7 +1283,7 @@ details.tshape>.ff{margin-top:10px;padding:12px;background:var(--panel-2);border
 .bn-fh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}.bn-fn{font-size:13px}
 .bn-sp1{flex:1}.bn-cost{font-size:11.5px}
 .bn-rows{display:flex;flex-direction:column;gap:5px}
-.bn-row{display:grid;grid-template-columns:26px minmax(150px,1.3fr) minmax(170px,1.4fr) 100px 70px auto;align-items:center;gap:10px;background:var(--panel-2);border-radius:10px;padding:7px 10px;font-size:13px}
+.bn-row{display:grid;grid-template-columns:26px minmax(150px,1.3fr) minmax(170px,1.4fr) 112px 70px auto;align-items:center;gap:10px;background:var(--panel-2);border-radius:10px;padding:7px 10px;font-size:13px}
 .bn-row.best{background:var(--good-soft)}
 .bn-row.users{outline:1.5px solid var(--accent);outline-offset:-1.5px}
 .bn-rk{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;background:var(--panel);font-weight:700;font-size:12px;color:var(--muted)}
@@ -1296,7 +1296,7 @@ details.tshape>.ff{margin-top:10px;padding:12px;background:var(--panel-2);border
 .bn-bar{height:6px;border-radius:9px;background:color-mix(in srgb,var(--faint) 22%,transparent);overflow:hidden}.bn-bar i{display:block;height:100%;border-radius:9px;background:var(--accent)}
 .bn-row.best .bn-bar i{background:var(--good)}
 .bn-n{font-size:12.5px;white-space:nowrap}.bn-n small,.bn-lat small{color:var(--faint);font-size:11px}
-.bn-lat{white-space:nowrap;font-size:12.5px}
+.bn-lat{white-space:nowrap;font-size:12.5px;min-width:0}
 .bn-bad{color:var(--crit)}
 .bn-spark{width:64px;height:18px;display:block;overflow:visible}.bn-spark path{fill:none;stroke:var(--accent);stroke-width:1.5;vector-effect:non-scaling-stroke}.bn-spark circle{fill:var(--accent)}
 [dir=rtl] .bn-spark{transform:scaleX(-1)}
@@ -1329,16 +1329,12 @@ details.tshape>.ff{margin-top:10px;padding:12px;background:var(--panel-2);border
   .bn-card{padding:12px}.bn-sel{flex-basis:100%;max-width:none}
   .bn-sp{flex-direction:row;align-items:center;gap:8px}.bn-sp .bn-bar{flex:1}.bn-fh .bn-sp1{display:none}.bn-fh .btn{margin-inline-start:auto}
 }
-/* Benchmark overview: one line per route (users' method, best, when, next step), opened in place */
-.bn-top{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;padding:9px 12px}
-.bn-top .seg{margin:0}.bn-top .seg small{opacity:.7;font-weight:500;margin-inline-start:2px}
-.bn-cs{display:flex;gap:6px;flex-wrap:wrap}
-.bn-c{border:1px solid var(--line);background:var(--panel-2);color:var(--muted);border-radius:99px;padding:4px 11px;font:inherit;font-size:12.5px;font-weight:600;cursor:pointer;white-space:nowrap}
-.bn-c.good{color:var(--good)}.bn-c.better{color:var(--accent)}.bn-c.fail{color:var(--crit)}.bn-c.old{color:var(--warn)}
-.bn-c.on{border-color:currentColor;background:color-mix(in srgb,currentColor 12%,transparent)}
-.bn-au{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;font-size:13px}.bn-au>span{font-weight:600}
+/* Benchmark overview: one line per route (best method, when it was measured, the Measure button), opened in place */
+.bn-au{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;font-size:12.5px;color:var(--muted);padding:0 4px}
+.bn-set{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}.bn-set>summary{cursor:pointer;color:var(--accent);list-style:none}.bn-set>summary::-webkit-details-marker{display:none}
+.bn-set[open]>summary{display:none}
 .bn-ot{padding:4px 0;overflow:hidden}
-.bn-or{display:grid;grid-template-columns:minmax(190px,1.35fr) minmax(170px,1fr) minmax(170px,1fr) minmax(210px,1fr) 22px;align-items:center;gap:14px;padding:9px 14px;border-top:1px solid var(--line);font-size:13px}
+.bn-or{display:grid;grid-template-columns:minmax(190px,1.15fr) minmax(250px,1.7fr) minmax(120px,.6fr) auto 22px;align-items:center;gap:14px;padding:11px 14px;border-top:1px solid var(--line);font-size:13px}
 .bn-ot>.bn-or:nth-child(2){border-top:0}
 .bn-oh{border-top:0;padding-block:6px;font-size:11.5px;color:var(--faint);font-weight:650;text-transform:uppercase;letter-spacing:.03em}
 .bn-or[data-row]{cursor:pointer;transition:background .12s}.bn-or[data-row]:hover{background:color-mix(in srgb,var(--fg) 4%,transparent)}
@@ -1351,26 +1347,33 @@ details.tshape>.ff{margin-top:10px;padding:12px;background:var(--panel-2);border
 .bn-pair{display:flex;flex-wrap:wrap;align-items:center;gap:2px 7px;min-width:0}.bn-ep{display:inline-flex;align-items:center;gap:6px;min-width:0}.bn-ep .flagi{flex:none}.bn-ar{font-weight:400}
 .bn-tns{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:11.5px;min-width:0}.bn-tns bdi{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bn-tns .led:not(.on){width:8px;height:8px;border-radius:50%;display:inline-block;background:color-mix(in srgb,var(--faint) 55%,transparent);flex:none}.bn-tns .led.on{flex:none}
-.bn-oc{display:flex;flex-direction:column;gap:2px;min-width:0}.bn-mt{overflow-wrap:anywhere}.bn-mt b{font-weight:650}
-.bn-star{color:var(--good)}
-.bn-oc small{font-size:11.5px}
+.bn-oc{display:flex;flex-direction:column;gap:3px;min-width:0}
+/* the best method: its name is the line's headline */
+.bn-mt{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:14.5px;overflow-wrap:anywhere}.bn-mt b{font-weight:700}
+.bn-star{color:var(--good)}.chip.bn-ft{font-size:10.5px;padding:1px 7px}
 /* a method's numbers: "↓ 44 ↑ 72 Mbps" then "46 ms" - each piece left to right, the pieces in the page's direction */
 .bn-ln{display:flex;flex-wrap:wrap;align-items:baseline;gap:1px 10px;font-size:12.5px}.bn-nm,.bn-ms,.bn-ls{white-space:nowrap}.bn-nm small{color:var(--faint);font-size:11px}.bn-ms,.bn-ls{color:var(--faint);font-size:11.5px}.bn-ls.bn-bad{color:var(--crit)}
+/* how the users' method compares: one short line */
+.bn-st{display:flex;align-items:baseline;gap:2px 5px;flex-wrap:wrap;font-size:12px}.bn-st b{font-weight:650}.bn-st.faint b{color:var(--muted)}
 .bn-lb{display:none;color:var(--faint);font-size:11px;font-weight:650}
-/* the verdict at the start of its column, its one action at the end, the age of the measurement under them */
-.bn-nx{display:flex;flex-direction:column;gap:3px;min-width:0}.bn-nx small{font-size:11.5px}
-.bn-nxm{display:flex;align-items:center;justify-content:space-between;gap:6px 10px;flex-wrap:wrap}.bn-nxm:empty{display:none}.bn-vd{font-size:13px;font-weight:650}.bn-bt{display:inline-flex;gap:6px;flex-wrap:wrap;margin-inline-start:auto}.bn-nxm .pill{white-space:nowrap}
+.bn-wh small{font-size:11.5px}.bn-ag{font-size:13.5px;font-weight:650}.bn-wh .pill{align-self:flex-start;white-space:nowrap}
+.bn-bt{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;align-items:center}
 .bn-ok{color:var(--good)}.bn-up{color:var(--accent)}.bn-old2{color:var(--warn)}
 .bn-cv{color:var(--faint);transition:transform .15s;text-align:center}.bn-or.open .bn-cv{transform:rotate(180deg)}.bn-oh .bn-cv{display:none}
 .bn-ox{padding:2px 14px 12px;background:var(--panel-2);border-top:1px dashed var(--line)}
-.bn-ox .bn-fam{border-top:0;margin-top:0;padding-top:8px}
+.bn-ox .bn-fam{border-top:0;margin-top:0;padding-top:10px}.bn-ox .bn-fam~.bn-fam{border-top:1px solid var(--line);margin-top:12px}
+.bn-fx{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}
 .bn-ox .bn-row{background:var(--panel)}.bn-ox .bn-row.best{background:var(--good-soft)}
+.bn-ox .bn-legend{margin-top:12px;font-size:11.5px}
+.bn-lat{display:flex;flex-direction:column;gap:1px}.bn-jt{color:var(--faint);font-size:11px}
+.bn-f.sk b{font-weight:600}
 .bn-pl{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;font-size:12px;margin-top:8px}.bn-pl:empty{display:none}.bn-pl .chip{font-size:11px;padding:1px 7px}
 .bn-rest>summary{cursor:pointer;color:var(--muted);font-size:13px;font-weight:600;padding:4px 2px 8px}
+.bn-mf{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}.bn-mf .seg{margin:0}.bn-mf label{font-size:13px;gap:6px}
 @media (max-width:900px){
-  /* a phone: the route, then one labelled line each for the users' method and the fastest, then the verdict */
-  .bn-or{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;grid-template-areas:"rt rt cv" "us be be" "nx nx nx";gap:8px 12px;padding:11px 12px;align-items:start}
-  .bn-rt{grid-area:rt}.bn-or>:nth-child(2){grid-area:us}.bn-or>:nth-child(3){grid-area:be}.bn-nx{grid-area:nx}.bn-cv{grid-area:cv}
+  /* a phone: the route, then the best method, then when it was measured beside its buttons */
+  .bn-or{grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:"rt rt cv" "be be be" "wh bt bt";gap:8px 12px;padding:12px;align-items:start}
+  .bn-rt{grid-area:rt}.bn-be{grid-area:be}.bn-wh{grid-area:wh}.bn-bt{grid-area:bt;align-self:end}.bn-cv{grid-area:cv}
   .bn-lb{display:block}
   .bn-oh{display:none}
   .bn-ox{padding:2px 10px 10px}
