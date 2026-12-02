@@ -1571,6 +1571,7 @@ window.TP_FA = {
 "Removed paths": "مسیرهای حذف‌شده",
 "removed by hand — auto mode and Repair leave it out": "دستی حذف شده — حالت خودکار و تعمیر اضافه‌اش نمی‌کنند",
 "put back": "برگرداندن",
+"removed by hand from this tunnel — it does not run although the route allows it": "دستی از این تانل حذف شده — با اینکه مسیر اجازه می‌دهد اجرا نمی‌شود",
 "allow it again: it starts as a new standby path, the users stay where they are": "دوباره مجاز شود: به‌عنوان مسیر آماده‌به‌کار تازه راه می‌افتد، کاربران همان‌جا می‌مانند",
 "put back — it starts on the next Start/Re-apply": "برگردانده شد — در شروع/اعمال دوبارهٔ بعدی راه می‌افتد",
 "Put back path": "برگرداندن مسیر",
