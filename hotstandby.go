@@ -167,13 +167,18 @@ func (a *App) hsCandidate(t *Tunnel, m *Method, f string) bool {
 		return false
 	}
 	have := map[string]bool{}
+	want := false
 	a.store.View(func(*State) {
 		for _, p := range t.Paths {
 			have[p.Method+"|"+p.Family] = true
 		}
+		want = contains(t.HSWant, m.ID+"|"+f)
 	})
-	if m.OptIn && !have[m.ID+"|"+f] {
-		return false // picked by hand only (ApplyRoute adds it), then kept like any other path
+	// picked by hand only (ApplyRoute adds it), then kept like any other path. Put back after
+	// a removal (HSWant) is picked by hand too: it used to stay out for good, though the card
+	// said it starts.
+	if m.OptIn && !have[m.ID+"|"+f] && !want {
+		return false
 	}
 	return a.hsLeaveOutForCost(t, m, f, have) == ""
 }
@@ -1149,7 +1154,12 @@ func hsGood(t *Tunnel) []HSPath {
 // hsGoodNow is hsGood and the chosen path, read under the store lock (an apply rewrites
 // Paths while the health monitor and the bot read them).
 func (a *App) hsGoodNow(t *Tunnel) (good []HSPath, pin string) {
-	a.store.View(func(*State) { good, pin = hsGood(t), t.HSPin })
+	a.store.View(func(*State) {
+		good, pin = hsGood(t), t.HSPin
+		if pin == "" { // no pin = the tunnel's own method is the chosen one (hsPinIndex)
+			pin = t.Active + "|" + t.Family
+		}
+	})
 	return
 }
 
@@ -1165,7 +1175,7 @@ type hsView struct {
 	Loss   []float64 `json:"loss"` // %, smoothed (-1 = unknown: ICMP filtered or manual mode)
 	Kbps   []int     `json:"kbps"` // last download measurement (-1 = none yet)
 	Keys   []string  `json:"keys"` // "method|family" of each path
-	Pin    int       `json:"pin"`  // the chosen path's index (-1 = the tunnel's own)
+	Pin    int       `json:"pin"`  // the chosen path's index; no pin = the tunnel's own (-1 = not running)
 	// Changed: when each path last went up or down (switcher clock; 0 = unknown). Why: for a
 	// path that is down, what is known about it — its core on the Iran server not running,
 	// or the last error that core logged since it started ("" = it runs and logged nothing:

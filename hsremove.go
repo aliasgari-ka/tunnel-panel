@@ -243,8 +243,18 @@ func (a *App) hsRestorePath(t *Tunnel, mid, fam string) (*Job, error) {
 	if !up {
 		return nil, nil
 	}
-	return a.hsUpdatePaths(t)
+	j, err := a.hsUpdatePaths(t)
+	if err != nil {
+		// a job holds the tunnel (a Start, a retry, Repair): the path is put back already, so a
+		// 409 read as "nothing happened" — it starts once that job ends, like a route switch
+		go a.hsSyncPaths(t)
+		return nil, errHSBusy
+	}
+	return j, nil
 }
+
+// errHSBusy: put back, and started once the job that holds the tunnel ends.
+var errHSBusy = fmt.Errorf("put back — another job runs on this tunnel now; the path starts as soon as it ends")
 
 func hsPathArg(path string) (mid, fam string, ok bool) {
 	mid, fam, _ = strings.Cut(path, "|")
@@ -288,6 +298,10 @@ func (s *Server2) tunnelHSRestore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	j, err := s.app.hsRestorePath(t, mid, fam)
+	if err == errHSBusy {
+		writeJSON(w, map[string]string{"job": "", "note": err.Error()})
+		return
+	}
 	if err != nil {
 		httpErr(w, 409, err.Error())
 		return

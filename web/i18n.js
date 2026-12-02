@@ -749,6 +749,11 @@ window.TP_FA = {
 "Strong password filled in — copy it before you save": "رمز عبور قوی وارد شد — قبل از ذخیره آن را کپی کنید",
 "Switch on = the route's tunnels may use it (hot standby keeps it ready, failover can move users to it); off = never used here. ★ best measured · numbers = the order they're tried · tap ✕ for the whole error · 📊 measures the running ones (every method when none runs)": "روشن = تانل‌های این مسیر می‌توانند از آن استفاده کنند (آماده‌به‌کار آن را آماده نگه می‌دارد و جایگزینی خودکار می‌تواند کاربران را به آن ببرد)؛ خاموش = اینجا هرگز استفاده نمی‌شود. ★ بهترین اندازه‌گیری · اعداد = ترتیب امتحان · روی ✕ بزنید تا کل خطا را ببینید · 📊 روش‌های روشن را اندازه می‌گیرد (اگر هیچ‌کدام روشن نیست، همه را)",
 "Switch path": "تغییر مسیر",
+"Restart path": "ری‌استارت مسیر",
+"saved": "ذخیره شد",
+"bad path": "مسیر نامعتبر",
+"that path isn't running on this tunnel": "این مسیر روی این تانل اجرا نمی‌شود",
+"that path isn't removed on this tunnel": "این مسیر روی این تانل حذف نشده است",
 "Switching is seamless — nobody is cut. ⓘ": "تغییر مسیر بدون وقفه است — اتصال هیچ‌کس قطع نمی‌شود. ⓘ",
 "Take": "گرفتن",
 "Take off this page": "حذف از این صفحه",
@@ -1574,6 +1579,7 @@ window.TP_FA = {
 "removed by hand from this tunnel — it does not run although the route allows it": "دستی از این تانل حذف شده — با اینکه مسیر اجازه می‌دهد اجرا نمی‌شود",
 "allow it again: it starts as a new standby path, the users stay where they are": "دوباره مجاز شود: به‌عنوان مسیر آماده‌به‌کار تازه راه می‌افتد، کاربران همان‌جا می‌مانند",
 "put back — it starts on the next Start/Re-apply": "برگردانده شد — در شروع/اعمال دوبارهٔ بعدی راه می‌افتد",
+"put back — another job runs on this tunnel now; the path starts as soon as it ends": "برگردانده شد — الان کار دیگری روی این تانل در حال اجراست؛ مسیر به‌محض تمام شدن آن راه می‌افتد",
 "Put back path": "برگرداندن مسیر",
 "Remove path": "حذف مسیر",
 "this tunnel isn't running with hot standby": "این تانل با حالت آماده‌به‌کار روشن نیست",
@@ -1943,6 +1949,9 @@ window.TP_FA = {
     // removing a hot-standby path from the card (hsremove.go)
     [/^the users are on (.+) — move them to another path with "use" first$/, 'کاربران روی $1 هستند — اول با «استفاده» آن‌ها را به مسیر دیگری ببرید'],
     [/^(.+) is the last working path of this tunnel$/, '$1 آخرین مسیر سالم این تانل است'],
+    // "use" on a path (hotstandby.go hsPinTo)
+    [/^users are on (.+) now — open connections finish where they were, nobody is cut$/, 'کاربران الان روی $1 هستند — اتصال‌های باز همان‌جا تمام می‌شوند، اتصال هیچ‌کس قطع نمی‌شود'],
+    [/^the switcher hasn't moved the users to (.+) yet — it waits up to a minute for that path to answer its checks$/, 'سوئیچر هنوز کاربران را به $1 نبرده — تا یک دقیقه صبر می‌کند تا آن مسیر به بررسی‌هایش جواب دهد'],
     // the outage log's day cards
     [/^(\d+) outages? · ([0-9dhms]+) down$/, '$1 قطعی · $2 قطع'],
     [/^▾ (\d+) short drops \(under 1 min\)$/, '▾ $1 قطعی کوتاه (زیر ۱ دقیقه)'],

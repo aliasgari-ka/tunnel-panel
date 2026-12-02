@@ -1379,6 +1379,12 @@ func (s *Server2) tunnelSave(w http.ResponseWriter, r *http.Request) {
 		case running && t.Family != in.Family:
 			refam = t // applied over the other family (ApplyRoute writes it)
 		default:
+			if t.ServerID != in.ServerID || t.ForeignID != in.ForeignID {
+				// a stopped tunnel on another route: the old route's path choices go, as on a
+				// running one's move (editapply.go) — a path wanted by hand there skipped the
+				// new route's checks (TP core was planned on an ARM route)
+				t.Paths, t.HSPin, t.HSOff, t.HSWant = nil, "", nil, nil
+			}
 			t.ServerID, t.ForeignID, t.Family = in.ServerID, in.ForeignID, in.Family
 		}
 		if running && t.Ports != in.Ports {

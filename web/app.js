@@ -897,7 +897,10 @@ async function viewRoutes(w) {
       skip = await api('/routes/skip', { iran: p.iran, foreign: p.foreign, method, family, skip: on });
       if (!on && t && t.hotStandby && (t.hsOff || []).includes(v)) {
         // removed by hand from this tunnel: switching it on here means "use it", so it is put back too
-        try { const r = await api('/tunnels/hsrestore', { ID: t.id, Path: v }); await loadAll(); if (r.job) openLog(t, r.job); } catch (er) { alertModal('Put back path', er.message); }
+        try { const r = await api('/tunnels/hsrestore', { ID: t.id, Path: v }); await loadAll(); if (r.job) openLog(t, r.job); else if (r.note) toast(r.note); } catch (er) { alertModal('Put back path', er.message); }
+        // the page's tunnels are the new ones: the row kept "removed by hand" and a "put back"
+        // that answered "that path isn't removed" until the next 15 s refresh
+        items.forEach(it => { if (!it.tunnel) return; const t2 = STATE.tunnels.find(x => x.id === it.tunnel.id); if (t2) it.tunnel = t2; });
         paint(); input.disabled = false; return;
       }
       toast(on ? `${mTitle(method)} (${famName(family)}) left out on this route — running hot-standby tunnels stop it within seconds` : `${mTitle(method)} (${famName(family)}) is back on this route — running hot-standby tunnels start it within seconds`);
@@ -2097,6 +2100,20 @@ function viewTunnels(w) {
 }
 // Compact card: who ⇄ who, state, live traffic and the three everyday buttons.
 // Everything else (method, options, tests) lives in the Manage window.
+// the card's Method and IP: what the users are on — the same path the ⚡ chip names (a
+// hot-standby tunnel's users may be on another path than the tunnel's own method). own: the
+// method shown when they aren't on another path (the running one, else the selected one).
+function tcShown(t, own) {
+  if (own === undefined) {
+    const avail = methodsFor(t.family);
+    own = STATE.methods.find(m => m.id === t.active) || STATE.methods.find(m => m.id === ((t.selected && avail.find(m => m.id === t.selected)) ? t.selected : (avail[0] && avail[0].id)));
+  }
+  const onKey = t.hotStandby && t.active && t.hs && t.hs.keys ? (t.hs.keys[t.hs.active] || '') : '';
+  const onM = onKey && onKey !== t.active + '|' + t.family ? STATE.methods.find(m => m.id === onKey.split('|')[0]) : null;
+  const m = onM || own, fam = onM ? onKey.split('|')[1] : t.family;
+  return { key: (m ? m.id : '') + '|' + fam, title: groupOf(m) + ' · ' + (m?.title || ''),
+    method: `${m ? groupIcon(m) + ' ' : ''}<b>${esc(m?.title || '—')}</b>`, fam: famName(fam) };
+}
 function tunnelCard(t) {
   const avail = methodsFor(t.family);
   const active = STATE.methods.find(m => m.id === t.active);
@@ -2109,9 +2126,7 @@ function tunnelCard(t) {
   // (it failed on this route, or the switcher moved them): the method chip shows what the users
   // are on — the same path the ⚡ chip names — and a failed own method says why it didn't start
   const mainFail = t.hotStandby && t.active ? (t.paths || []).find(p => p.method === t.active && p.family === t.family && p.failed) : null;
-  const onKey = t.hotStandby && t.active && t.hs && t.hs.keys ? (t.hs.keys[t.hs.active] || '') : '';
-  const onM = onKey && onKey !== t.active + '|' + t.family ? STATE.methods.find(m => m.id === onKey.split('|')[0]) : null;
-  const shownM = onM || active || selM, shownFam = onM ? onKey.split('|')[1] : t.family;
+  const sh = tcShown(t, active || selM);
   // what happens when the users' path fails: hot standby, the plain failover, or nothing
   const keep = t.hotStandby ? `<span class="tc-keep hs">⚡ <span>Hot standby</span> · <span>${t.hsAuto ? 'auto switching' : 'manual switching'}</span></span>`
     : t.noFailover ? '<span class="tc-keep off">Off: nothing switches.</span>' : '<span class="tc-keep">🔁 <span>Failover after 5 min down</span></span>';
@@ -2124,8 +2139,8 @@ function tunnelCard(t) {
       <span class="tc-end r"><span class="sd" data-fg></span><span class="en"><small>Foreign server</small><b class="nm">${fg ? nm(fg.name) : 'panel host'}</b></span><span class="ef">${fl(fg, fg ? '🌍' : '🖥')}</span></span>
     </div>
     <dl class="kvt">
-      <div><dt>Method</dt><dd title="${esc(groupOf(shownM) + ' · ' + (shownM?.title || ''))}">${shownM ? groupIcon(shownM) + ' ' : ''}<b>${esc(shownM?.title || '—')}</b></dd></div>
-      <div><dt>IP</dt><dd>${famName(shownFam)}</dd></div>
+      <div><dt>Method</dt><dd title="${esc(sh.title)}">${sh.method}</dd></div>
+      <div><dt>IP</dt><dd>${sh.fam}</dd></div>
       <div><dt>Ports</dt><dd><span class="mono">${esc(t.ports)}</span></dd></div>
       <div><dt>If it fails</dt><dd>${keep}</dd></div>
       ${t.note ? `<div class="wide"><dt>Note</dt><dd>${esc(t.note)}</dd></div>` : ''}
@@ -2135,7 +2150,7 @@ function tunnelCard(t) {
       <svg class="spark" viewBox="0 0 100 38" preserveAspectRatio="none" aria-hidden="true"><path class="ad"/><path class="pd"/><path class="pu"/></svg>
       <div class="meta"><span data-tot></span><span data-src></span></div><div class="meta" data-speed></div></div>`
       : `<div class="tc-idle">Not running${selM ? ` · selected: <b>${esc(selM.title)}</b>` : ''}</div>`}
-    ${t.hotStandby && t.active ? `<div class="tc-hs"><div class="lbl">⚡ Hot standby paths</div><div data-hsl>${hsRows(t) || '<div class="faint">paths — reading which one the users are on…</div>'}</div>${hsOffFold(t)}</div>` : ''}
+    ${t.hotStandby && t.active ? `<div class="tc-hs"><div class="lbl">⚡ Hot standby paths</div><div data-hsl>${hsRows(t) || '<div class="faint">paths — reading which one the users are on…</div>'}</div><div data-hsoff>${hsOffFold(t)}</div></div>` : ''}
     <div class="tc-f">
       <button class="btn sm pri" data-manage>⚙ Manage</button>
       ${t.active ? `<button class="btn sm ghost" data-stop>■ Stop</button>` : `<button class="btn sm" data-start>▶ Start</button>`}
@@ -2152,6 +2167,8 @@ function tunnelCard(t) {
     </div></div>`);
   // what was drawn, in English: healthWatch compares with this (the Persian page rewrites the DOM)
   $('.tc-m', card).dataset.was = chips;
+  { const kd = $$('.kvt dd', card); if (kd[0]) kd[0].dataset.was = sh.key; }
+  { const of = $('[data-hsoff]', card); if (of) of.dataset.was = hsOffFold(t); }
   const on = (sel, fn) => { const el = $(sel, card); if (el) el.onclick = fn; };
   on('[data-manage]', () => manageTunnel(t));
   on('[data-start]', () => { if (!selM || miss) { manageTunnel(t); return; } applyMethod(t, selM.id, t.family); });
@@ -2421,7 +2438,7 @@ function hsCauseHtml(c, key, canRestart, name) {
   const btn = c.restart && canRestart && key ? ` <button type="button" class="btn sm ghost" data-hsrestart="${esc(key)}">↻ ${L('Restart path', 'ری‌استارت مسیر')}</button>`
     : c.code === 'proto_filter' && canRestart && key ? ` <button type="button" class="btn sm ghost" data-hsrm="${esc(key)}" data-hsname="${esc(name || key)}">🗑 ${L('Remove path', 'حذف مسیر')}</button>` : '';
   const act = c.action ? `<div class="hca" data-notr>→ ${esc(fa ? c.actionFa : c.action)}${btn}</div>` : '';
-  return `<details class="hcz"><summary><span class="hct" data-notr>${side ? `<b class="hcs">${esc(side)}</b> ` : ''}${esc(fa ? c.textFa : c.text)}</span> <span class="faint" data-notr>${L('evidence', 'شواهد')} ▸</span></summary>${ev ? `<ul data-notr dir="ltr">${ev}</ul>` : ''}${act}<div class="faint" data-notr>${L('checked', 'بررسی شد')} · ${ago(c.at)}</div></details>`;
+  return `<details class="hcz"><summary><span class="hct" data-notr>${side ? `<b class="hcs">${esc(side)}</b> ` : ''}${esc(fa ? c.textFa : c.text)}</span> <span class="faint" data-notr>${L('evidence', 'شواهد')} ▸</span></summary>${ev ? `<ul data-notr dir="ltr">${ev}</ul>` : ''}${act}<div class="faint"><span data-notr>${L('checked', 'بررسی شد')}</span> · <span>${ago(c.at)}</span></div></details>`;
 }
 // a path's ⋯ menu: its settings; Restart (a down standby path); Remove — not the users' path (move them first) nor the last working one
 function hsRowMenu(v, ok, i) {
@@ -2443,6 +2460,24 @@ function hsOffFold(t) {
   return `<details class="hsoff"><summary class="faint">🗑 <span>Removed paths</span> (${off.length}) ▸</summary><div class="hsl">${off.map(k =>
     `<div><span class="hi faint">–</span><span class="hm"><span class="hn">${esc(name(k))}</span><span class="hq">removed by hand — auto mode and Repair leave it out</span></span><button type="button" class="btn sm ghost" data-hsrestore="${esc(k)}" title="allow it again: it starts as a new standby path, the users stay where they are">put back</button></div>`).join('')}</div></details>`;
 }
+// after a path action (use, remove, put back, mode): the page, and an open Manage window's
+// paths — that window kept the tunnel object loadAll just replaced, so it showed the old users'
+// path, the removed path still listed and "put back" still offered until it was closed
+async function hsAfter(t) {
+  await loadAll(); renderView();
+  const f = STATE.tunnels.find(x => x.id === t.id) || t;
+  hsBoxPaint(f, true);
+  return f;
+}
+// the Manage window's hot-standby box for t, drawn again (force: also while a fold is open)
+function hsBoxPaint(t, force) {
+  $$(`[data-hsbox="${CSS.escape(t.id)}"]`).forEach(box => {
+    if (!force && ($('details[open]', box) || $('.hsset', box))) return;
+    const html = hsBox(t);
+    if (!force && box.dataset.was === html) return;
+    box.dataset.was = html; box.innerHTML = html; hsWire(t, box);
+  });
+}
 function hsWire(t, m) {
   $$('[data-hsset]', m).forEach(b => b.onclick = () => hsSettings(t, b.dataset.hsset, b.dataset.hsname, b.closest('.hsl > div')));
   $$('[data-hsrm]', m).forEach(b => b.onclick = () => hsRemoveConfirm(t, b.dataset.hsrm, b.dataset.hsname));
@@ -2453,19 +2488,21 @@ function hsWire(t, m) {
   });
   $$('[data-hsrestore]', m).forEach(b => b.onclick = async () => {
     b.disabled = true;
-    try { const r = await api('/tunnels/hsrestore', { ID: t.id, Path: b.dataset.hsrestore }); await loadAll(); renderView(); if (r.job) openLog(t, r.job); else toast('put back — it starts on the next Start/Re-apply'); }
+    try { const r = await api('/tunnels/hsrestore', { ID: t.id, Path: b.dataset.hsrestore }); await hsAfter(t); if (r.job) openLog(t, r.job); else toast(r.note || 'put back — it starts on the next Start/Re-apply'); }
     catch (e) { alertModal('Put back path', e.message); b.disabled = false; }
   });
   $$('[data-hspin]', m).forEach(b => b.onclick = async () => {
     b.disabled = true;
-    try { const r = await api('/tunnels/hspin', { ID: t.id, Path: b.dataset.hspin }); toast(r.ok); await loadAll(); renderView(); }
+    try { const r = await api('/tunnels/hspin', { ID: t.id, Path: b.dataset.hspin }); toast(r.ok); await hsAfter(t); }
     catch (e) { alertModal('Switch path', e.message); b.disabled = false; }
   });
   $$('[data-hsmode] button', m).forEach(b => b.onclick = async () => {
     const auto = b.dataset.auto === '1';
-    try { const r = await api('/tunnels/hsmode', { ID: t.id, Auto: auto }); t.hsAuto = auto; toast(r.ok || 'saved'); await loadAll(); renderView(); }
+    try { const r = await api('/tunnels/hsmode', { ID: t.id, Auto: auto }); t.hsAuto = auto; toast(r.ok || 'saved');
+      // a refused change leaves the switch on what is saved
+      $$('[data-hsmode] button', m).forEach(x => x.classList.toggle('on', (x.dataset.auto === '1') === auto));
+      await hsAfter(t); }
     catch (e) { alertModal('Hot standby mode', e.message); }
-    $$('[data-hsmode] button', m).forEach(x => x.classList.toggle('on', (x.dataset.auto === '1') === auto));
   });
 }
 // the confirmation for removing a path, naming it and the tunnel
@@ -2482,7 +2519,7 @@ function hsRemoveConfirm(t, key, name) {
   $('[data-no]', m).onclick = close;
   $('[data-yes]', m).onclick = async (e) => {
     e.target.disabled = true;
-    try { const r = await api('/tunnels/hsremove', { ID: t.id, Path: key }); close(); await loadAll(); renderView(); openLog(t, r.job); }
+    try { const r = await api('/tunnels/hsremove', { ID: t.id, Path: key }); close(); await hsAfter(t); openLog(t, r.job); }
     catch (er) { close(); alertModal('Remove path', er.message); }
   };
 }
@@ -2630,7 +2667,7 @@ function manageTunnel(t) {
     ${fams.length > 1 ? `<div class="seg" data-fams>${fams.map(f => `<button type="button" data-f="${f}">${famName(f)}${f === t.family && t.active ? ' · now' : ''}</button>`).join('')}</div>` : ''}
     <div class="method-row"><select data-method></select><button class="btn sm" data-opts>⚙ Options</button></div>
     ${fams.length < 2 ? `<div class="faint" style="font-size:12px">Only ${famName(fams[0] || t.family)} is available on this route — ${famName((fams[0] || t.family) === 'v4' ? 'v6' : 'v4')} needs a public address on both servers (add it on the Servers page, or run Test connection to detect it).</div>` : ''}
-    ${hsBox(t)}
+    <div data-hsbox="${esc(t.id)}">${hsBox(t)}</div>
     <div class="mdesc" data-desc></div>
     <div class="mwarn" data-warn hidden></div>
     <div data-optbox hidden></div>
@@ -2653,6 +2690,8 @@ function manageTunnel(t) {
   fill(sel.split('|')[1] || t.family, sel.split('|')[0]);
   $$('[data-fams] button', m).forEach(b => b.onclick = () => { fill(b.dataset.f, pick().mid); optBox.hidden = true; refresh(); });
   hsWire(t, m);
+  // what was drawn, in English (the Persian page rewrites the DOM): the poll compares with it
+  { const hb = $('[data-hsbox]', m); if (hb) hb.dataset.was = hsBox(t); }
   const refresh = () => {
     const { mid, fam, x } = pick(); descEl.textContent = x ? x.desc : '';
     const miss = methodMissing(x, t), emu = methodEmuWarn(x, t);
@@ -2732,8 +2771,12 @@ function healthWatch() {
         if (!t || !card) return;
         // started or stopped elsewhere (another browser, the bot, a job whose log was closed): the
         // card is drawn again — running and stopped cards differ in more than the chips
+        // the path choices too: a path removed, put back or chosen in another browser or the bot
+        // left the card's "Removed paths" and the 📌 on the old state until a full reload
+        const choice = { paths: n.paths, hsOff: n.hsOff, hsPin: n.hsPin, hsAuto: n.hsAuto, hsWant: n.hsWant };
         if ((t.active || '') !== (n.active || '')) {
-          Object.assign(t, { active: n.active, paths: n.paths, hs: n.hs, failover: n.failover, health: n.health, clash: n.clash, up: n.up });
+          Object.assign(t, choice, { active: n.active, hs: n.hs, failover: n.failover, health: n.health, clash: n.clash, up: n.up });
+          hsBoxPaint(t);
           if (!t.active) t._down = false;
           const nc = tunnelCard(t);
           nc.classList.toggle('sel', card.classList.contains('sel'));
@@ -2742,7 +2785,11 @@ function healthWatch() {
           moved = true;
           return;
         }
-        Object.assign(t, { hs: n.hs, failover: n.failover, health: n.health, clash: n.clash, up: n.up });
+        Object.assign(t, choice, { hs: n.hs, failover: n.failover, health: n.health, clash: n.clash, up: n.up });
+        hsBoxPaint(t); // an open Manage window's paths
+        // Method/IP follow the users when the switcher moves them (as the ⚡ chip does)
+        const sh = tcShown(t), kd = $$('.kvt dd', card);
+        if (kd.length > 1 && kd[0].dataset.was !== sh.key) { kd[0].dataset.was = sh.key; kd[0].title = sh.title; kd[0].innerHTML = sh.method; kd[1].innerHTML = sh.fam; }
         const m = $('.tc-m', card);
         if (m) {
           const mainFail = t.hotStandby && t.active ? (t.paths || []).find(p => p.method === t.active && p.family === t.family && p.failed) : null;
@@ -2752,7 +2799,18 @@ function healthWatch() {
           if (m.dataset.was !== html) { m.dataset.was = html; m.innerHTML = html; }
         }
         const hl = $('[data-hsl]', card), rows = hl && hsRows(t);
-        if (rows && hl.dataset.was !== rows && !$('details.more[open]', hl) && !$('.hsset', hl)) { hl.dataset.was = rows; hl.innerHTML = rows; hsWire(t, hl); }
+        // not while a fold is open: a down path's evidence closed every 15 s (rtt and "3 min
+        // ago" change the rows each round), like the ⋯ menu did before
+        if (rows && hl.dataset.was !== rows && !$('details[open]', hl) && !$('.hsset', hl)) { hl.dataset.was = rows; hl.innerHTML = rows; hsWire(t, hl); }
+        const of = $('[data-hsoff]', card);
+        if (of) {
+          const html = hsOffFold(t);
+          if (of.dataset.was !== html) {
+            const open = !!$('details[open]', of);
+            of.dataset.was = html; of.innerHTML = html; hsWire(t, of);
+            const d = $('details', of); if (d && open) d.open = true;
+          }
+        }
         tRowPaint(t);
       });
       if (moved) { // the counts that follow which tunnels run
