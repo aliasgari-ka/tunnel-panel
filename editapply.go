@@ -241,7 +241,9 @@ func (a *App) moveTunnel(t *Tunnel, serverID, foreignID, fam string) (*Job, erro
 		var nf string
 		_ = a.store.Update(func(st *State) error {
 			t.ServerID, t.ForeignID = serverID, foreignID
-			t.Paths, t.HSPin, t.HSOff = nil, "", nil // the old route's paths: built again on the new one
+			// the old route's paths and the choices made on it: built again on the new one (a
+			// path wanted by hand there skipped the new route's checks, e.g. TP core on ARM)
+			t.Paths, t.HSPin, t.HSOff, t.HSWant = nil, "", nil, nil
 			fams := a.routeFamiliesLocked(st, t)
 			nf = fam
 			if !contains(fams, nf) && len(fams) > 0 {

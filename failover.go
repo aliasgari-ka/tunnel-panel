@@ -330,8 +330,24 @@ func (a *App) ApplyRoute(t *Tunnel, mid, fam string) (*Job, error) {
 	if f == "" {
 		a.store.View(func(*State) { f = t.Family })
 	}
-	a.hsUnremove(t, mid, f)
-	return a.applyRoute(t, mid, fam, false)
+	// only an apply that starts counts: a refused one (another job, a family the route lacks)
+	// left the path off the list, and the next Repair quietly added the removed path back
+	was := a.hsUnremove(t, mid, f)
+	j, err := a.applyRoute(t, mid, fam, false)
+	if err != nil && was {
+		a.hsReremove(t, mid+"|"+f)
+	}
+	return j, err
+}
+
+// hsReremove puts key back on t's removed list (a hand pick that was refused).
+func (a *App) hsReremove(t *Tunnel, key string) {
+	_ = a.store.Update(func(*State) error {
+		if !contains(t.HSOff, key) {
+			t.HSOff = append(append([]string(nil), t.HSOff...), key)
+		}
+		return nil
+	})
 }
 
 // AddStandby starts one more hot-standby path on a tunnel that runs and moves nobody: the
@@ -357,11 +373,21 @@ func (a *App) AddStandby(t *Tunnel, mid, fam string) (*Job, error) {
 	if running {
 		return nil, fmt.Errorf("%s (%s) already runs as a hot-standby path", m.Title, fam)
 	}
+	// picked by hand: wanted again if it was removed from the card — lifted before the check
+	// (which counts the removed list, so a removed path was always refused) and put back
+	// when the path can't start after all
+	was := a.hsUnremove(t, mid, fam)
 	if !a.hsCandidateBase(t, m, fam) {
+		if was {
+			a.hsReremove(t, mid+"|"+fam)
+		}
 		return nil, fmt.Errorf("%s (%s) cannot run as a hot-standby path on this route", m.Title, fam)
 	}
-	a.hsUnremove(t, mid, fam) // picked by hand: wanted again if it was removed from the card
-	return a.hsAddJob(t, mid, fam, true)
+	j, err := a.hsAddJob(t, mid, fam, true)
+	if err != nil && was {
+		a.hsReremove(t, mid+"|"+fam)
+	}
+	return j, err
 }
 
 // applyRoute is ApplyRoute; keep: an automatic one (a resume), see apply.
