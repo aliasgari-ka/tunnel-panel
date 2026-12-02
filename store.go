@@ -325,6 +325,11 @@ type BenchRecord struct {
 	Full bool `json:"full,omitempty"`
 	// Auto: the automatic benchmark ran it (not someone on the page)
 	Auto bool `json:"auto,omitempty"`
+	// Start: when the run began (At is when it ended). A result with an earlier time was
+	// carried over from an earlier run; the page told them apart by "5 minutes before At",
+	// which a run of every method (15 minutes and more) failed for its own first results.
+	// 0 = saved before this was kept.
+	Start int64 `json:"start,omitempty"`
 }
 
 type Store struct {

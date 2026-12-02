@@ -1710,6 +1710,30 @@ window.TP_FA = {
 "· continues on the server if you leave": "· اگر از صفحه بروید روی سرور ادامه می‌دهد",
 "Log": "لاگ",
 "left out (not measured)": "کنار گذاشته شده (اندازه‌گیری نشد)",
+// the Benchmark page: the best method per route, details folded
+"The best method on each route and when it was measured. Click a route for the numbers of every method.": "بهترین روش هر مسیر و زمان اندازه‌گیری آن. برای دیدن عدد همهٔ روش‌ها روی مسیر کلیک کنید.",
+"▶ Measure a route": "▶ اندازه‌گیری یک مسیر",
+"▶ Measure": "▶ اندازه‌گیری",
+"Measure a route": "اندازه‌گیری یک مسیر",
+"Measure this route": "اندازه‌گیری این مسیر",
+"Pick the two servers. They need no tunnel between them.": "دو سرور را انتخاب کنید. لازم نیست تانلی بینشان باشد.",
+"Add a tunnel, or measure two servers with “▶ Measure a route”.": "یک تانل بسازید، یا با «▶ اندازه‌گیری یک مسیر» دو سرور را اندازه بگیرید.",
+"Best method": "بهترین روش",
+"Last measured": "آخرین اندازه‌گیری",
+"users are on": "کاربران روی",
+"the last run measured nothing:": "آخرین اجرا چیزی اندازه نگرفت:",
+"users' method failed:": "روش کاربران ناموفق بود:",
+"users' method not measured:": "روش کاربران اندازه‌گیری نشد:",
+"✓ users are on it": "✓ کاربران روی همین هستند",
+"✓ users are on": "✓ کاربران روی",
+"— close to the best": "هستند — نزدیک به بهترین",
+"no tunnel runs here": "تانلی اینجا روشن نیست",
+"0 = off": "۰ = خاموش",
+"how much the delay varies": "میزان نوسان تأخیر",
+"not measured:": "اندازه‌گیری نشد:",
+"excluded on this route": "در این مسیر کنار گذاشته شده",
+"Not measured yet — press “▶ Measure” to see which methods work here.": "هنوز اندازه‌گیری نشده — «▶ اندازه‌گیری» را بزنید تا ببینید کدام روش‌ها اینجا کار می‌کنند.",
+"measured only when picked: \"Every method\", or a tunnel of the route that runs it": "فقط وقتی انتخاب شود اندازه‌گیری می‌شود: با «همهٔ روش‌ها»، یا وقتی تانلی از این مسیر آن را اجرا می‌کند",
 // the Benchmark page: one line per route
 "One line per route: the method users are on, the best one, when it was measured and what to do next. Click a route for the whole comparison.": "هر مسیر در یک خط: روشی که کاربران رویش هستند، بهترین روش، زمان اندازه‌گیری و کار بعدی. برای مقایسهٔ کامل روی مسیر کلیک کنید.",
 "★ Best now": "★ بهترین فعلی",
@@ -1955,6 +1979,11 @@ window.TP_FA = {
     // the outage log's day cards
     [/^(\d+) outages? · ([0-9dhms]+) down$/, '$1 قطعی · $2 قطع'],
     [/^▾ (\d+) short drops \(under 1 min\)$/, '▾ $1 قطعی کوتاه (زیر ۱ دقیقه)'],
+    // the Benchmark page: the best method per route
+    [/^🤖 Routes in use are measured automatically every (\d+) h$/, '🤖 مسیرهای در حال استفاده هر $1 ساعت خودکار اندازه‌گیری می‌شوند'],
+    [/^▲ (\d+)% faster than the users' method:$/, '▲ $1٪ سریع‌تر از روش کاربران:'],
+    [/^Routes with no running tunnel \((\d+)\)$/, 'مسیرهای بدون تانل روشن ($1)'],
+    [/^then (IPv4|IPv6) too$/, 'بعد $1 هم'],
     // the Benchmark page
     // routes with no server in common are measured at the same time; one that shares a server waits (bench.go benchBusy)
     [/^(.+) is in another benchmark — wait for it to finish \(two benchmarks over one server would skew each other's numbers\)$/, (m, a) => tr(a) + ' در بنچمارک دیگری است — صبر کنید تمام شود (دو بنچمارک روی یک سرور عددهای همدیگر را خراب می‌کنند)'],

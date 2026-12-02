@@ -238,6 +238,8 @@ type App struct {
 	benchRuns map[string]*benchActive  // job id -> a running (or just finished) benchmark
 	// benchFails: per route, the last attempt that measured nothing (bench.go)
 	benchFails map[string]BenchFail
+	// benchGen: counts "Clear history" (benchClear); a run that began before one carries no earlier results over
+	benchGen int
 
 	repair repairState // the Repair run in progress (repair.go)
 
