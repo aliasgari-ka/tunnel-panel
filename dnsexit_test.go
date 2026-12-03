@@ -184,12 +184,14 @@ func TestDNSScriptsBash(t *testing.T) {
 		t.Fatal("the pin does not leave tunnels' addresses alone")
 	}
 	for name, s := range map[string]string{"probe": dnsExitScript, "pin": dnsPinPrefix(false, true, "1.2.3.4") + dnsPinScript, "health": igHealthScript} {
-		if out, err := exec.Command(bash, "-n", "-c", s).CombinedOutput(); err != nil {
+		c := exec.Command(bash, "-n") // on stdin: Windows' argument quoting mangles long scripts
+		c.Stdin = strings.NewReader(s)
+		if out, err := c.CombinedOutput(); err != nil {
 			t.Errorf("%s: bash -n: %v %s", name, err, out)
 		}
 	}
 	// the query dnq sends, written to a file instead of a socket
-	q := strings.Replace(dnsQuery, "3<>/dev/udp/$1/53", "3>\"$1\"", 1)
+	q := strings.Replace(dnsQuery, "3<>/dev/udp/$1/${3:-53}", "3>\"$1\"", 1)
 	f := filepath.ToSlash(t.TempDir() + "/q")
 	if out, err := exec.Command(bash, "-c", q+"dnq "+f+" 7.12345.bash.ws >/dev/null; od -An -tx1 "+f).CombinedOutput(); err != nil {
 		t.Fatalf("dnq: %v %s", err, out)
