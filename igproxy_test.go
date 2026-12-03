@@ -292,3 +292,22 @@ func TestIgImport(t *testing.T) {
 		t.Errorf("imported twice")
 	}
 }
+
+// Google on the agent's proxy fallback (gcc=PROXY) while routed to WARP is not "healthy".
+func TestIgStateGoogleProxy(t *testing.T) {
+	base := "ig=warp6 google=warp6 ytm=ipv6 proxies=1 warps=4 router=active redirect=ON panel=OK gem=OK igp=OK guard=ON paused=NO igcc=DE sum=x"
+	if st := igParseInfo(0, base+" gcc=DE", "x")["state"]; st != "OK" {
+		t.Fatalf("Google on WARP in DE: %s", st)
+	}
+	if st := igParseInfo(0, base+" gcc=PROXY", "x")["state"]; st != "GPROXY" {
+		t.Errorf("Google on the agent's proxy: %s", st)
+	}
+	// Gemini failing outright is still the louder state
+	if st := igParseInfo(0, strings.Replace(base, "gem=OK", "gem=FAIL", 1)+" gcc=PROXY", "x")["state"]; st != "GEMFAIL" {
+		t.Errorf("failing Gemini on the proxy: %s", st)
+	}
+	// Google not on WARP: the stale gcc says nothing
+	if st := igParseInfo(0, strings.Replace(base, "google=warp6", "google=proxy1", 1)+" gcc=PROXY", "x")["state"]; st != "OK" {
+		t.Errorf("Google on proxy1 by choice: %s", st)
+	}
+}

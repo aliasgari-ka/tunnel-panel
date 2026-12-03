@@ -3743,7 +3743,7 @@ const IGSV = { IG: 'Instagram', GOOGLE: 'Google / Gemini', YTM: 'YouTube Music',
   APPLE: 'Apple Music', SHAZAM: 'Shazam', GAMES: 'Steam · games', DEV: 'GitHub · Docker', CUSTOM: 'My sites' };
 const IGWIDE = Object.keys(IGSV).filter(g => !['IG', 'GOOGLE', 'YTM'].includes(g)); // domain-only: no IPv6 / WARP-IPv6
 const IGST = { OK: ['healthy', 'on'], PANEL: ['x-ui panel diverts Google', 'bad'], GEMFAIL: ['Gemini failing', 'bad'], IGFAIL: ['Instagram failing', 'bad'], DOWN: ['router down', 'bad'], GUARD: ['WARP guard not running', 'bad'],
-  IGIR: ['Instagram in a no-music country', 'bad'], YTMFAIL: ['YouTube Music failing', 'bad'], NOEXIT: ['no exit for Instagram', 'bad'], NOWARP: ['WARP missing', 'warn'],
+  IGIR: ['Instagram in a no-music country', 'bad'], YTMFAIL: ['YouTube Music failing', 'bad'], NOEXIT: ['no exit for Instagram', 'bad'], NOWARP: ['WARP missing', 'warn'], GPROXY: ['Google on a proxy (no allowed WARP)', 'bad'],
   FIXED: ['fixed automatically', 'auto'], CHECKING: ['checking…', 'acc'], NOAGENT: ['not installed', 'warn'], SUDO: ['needs sudo without password', 'warn'], PAUSED: ['paused', 'off'], UPDATE: ['old agent', 'auto'], OFFLINE: ['offline', 'bad'] };
 const igBad = (s) => (IGST[s] || ['', 'bad'])[1] === 'bad';
 // a proxy that is one of our servers (the agent's relay: own IP = port 12371, WARP n = 12371+n) -> "internal · name"
@@ -4048,6 +4048,8 @@ function igExWhy(w, bare) {
   if ((m = /^Gemini not offered in ([A-Z]{2})$/.exec(why))) t = L('Gemini not offered in ' + igCCName(m[1]), 'در ' + igCCName(m[1]) + ' Gemini ارائه نمی‌شود');
   else if ((m = /^Google places the users in (.+): no Gemini there$/.exec(why)))
     t = L(`Google places the users in ${m[1]}: no Gemini there`, `گوگل کاربران را در ${m[1]} می‌بیند: آنجا Gemini نیست`);
+  else if ((m = /^YouTube Music answered http (\S+) without a verdict$/.exec(why)))
+    t = L(`YouTube Music answered http ${m[1]} without a verdict`, `YouTube Music با http ${m[1]} جواب داد ولی حکمی نداد`);
   else if ((m = /^Google places this WARP in no country \((google\.[a-z.]+)\), not ([A-Z]{2}): signed-in Gemini is refused$/.exec(why)))
     t = L(`Google places this WARP in no country (${m[1]}), not ${igCCName(m[2])}: signed-in Gemini is refused`, `گوگل این WARP را در هیچ کشوری نمی‌گذارد (${m[1]})، نه ${igCCName(m[2])}: Gemini با حساب واردشده رد می‌شود`);
   else t = ({ 'Gemini not offered there': L('Gemini not offered there', 'Gemini آنجا ارائه نمی‌شود'),
@@ -4062,6 +4064,7 @@ function igExWhy(w, bare) {
     "the users' route could not be read": L("the users' route could not be read", 'مسیر کاربران خوانده نشد'),
     'not read for 25 min': L('not read for 25 min', '۲۵ دقیقه خوانده نشده'),
     'Google answered without saying where it places this exit': L('Google answered without saying where it places this exit', 'گوگل جواب داد ولی نگفت این خروجی را کجا می‌گذارد'),
+    'the agent has Google on a proxy: no WARP in an allowed country': L('the agent has Google on a proxy: no WARP in an allowed country', 'ایجنت گوگل را روی پروکسی گذاشته: وارپی در کشور مجاز نیست'),
     'WARP IPv6 passes no IPv6': L('WARP IPv6 passes no IPv6 (users get the shared Cloudflare IPv4)', 'IPv6 از WARP رد نمی‌شود (کاربران IPv4 مشترک Cloudflare را می‌گیرند)') })[why] || igWhyWord(why);
   return (rw && !bare ? rw + ': ' : '') + t;
 }
@@ -5638,10 +5641,11 @@ function igCellHealth(s, g, v) {
     if (/^warp/.test(v) && !(+i.warps > 0)) return ['bad', 'No WARP account on this server'];
     if (IGWIDE.includes(g) && i.wide === 'OFF') return ['bad', 'Wide catch is off on this server (its kernel lacks the iptables modules): it leaves direct'];
   }
-  if (g === 'GOOGLE' && /^warp/.test(v) && i.gcc === 'PROXY') return ['warn', 'No allowed WARP for Google: it goes through an outbound for now'];
   const ck = g === 'IG' ? i.igp : g === 'GOOGLE' ? i.gem : '';
-  if (ck === 'OK') return ['ok', g === 'IG' ? 'Instagram opens on this route (checked every minute)' : 'Gemini opens on this route (checked every minute)'];
+  // a failing check first (as igLine does): Gemini failing on the proxy fallback is red, not orange
   if (ck === 'FAIL') return ['bad', g === 'IG' ? "Instagram doesn't open on this route (checked every minute)" : "Gemini doesn't open on this route (checked every minute)"];
+  if (g === 'GOOGLE' && /^warp/.test(v) && i.gcc === 'PROXY') return ['warn', 'No allowed WARP for Google: it goes through an outbound for now'];
+  if (ck === 'OK') return ['ok', g === 'IG' ? 'Instagram opens on this route (checked every minute)' : 'Gemini opens on this route (checked every minute)'];
   return v === 'direct' ? ['', ''] : ['none', 'not checked by the agent'];
 }
 const igMatCur = (s, g) => (s.info || {})[g.toLowerCase()] || 'direct';

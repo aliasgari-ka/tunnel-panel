@@ -78,6 +78,19 @@ type IgHealth struct {
 	Err      string     `json:"err,omitempty"`      // a part that could not be read (the proxies)
 }
 
+// igHName: a service key of the health script as people know it.
+func igHName(k string) string {
+	switch k {
+	case "IG":
+		return "Instagram"
+	case "GOOGLE":
+		return "Google"
+	case "GEMINI":
+		return "Gemini"
+	}
+	return k
+}
+
 // igParseHealth turns the script's lines into the result (proxies are added by the caller).
 func igParseHealth(lines []string) IgHealth {
 	r := IgHealth{Svcs: []IgHCheck{}, Exits: []IgHCheck{}, GemAge: -1, IgpAge: -1}
@@ -111,13 +124,21 @@ func igParseHealth(lines []string) IgHealth {
 				redir = f[4]
 			}
 			c := IgHCheck{K: f[1], MS: ms}
+			google := f[1] == "GOOGLE" || f[1] == "GEMINI"
+			// the captcha / rate limit first: Google's captcha is a 302 to /sorry/, which the
+			// generate_204 line below would only call "http 302 instead of 204"
 			switch {
 			case code == "" || code == "000":
 				c.MS, c.Why = 0, "no answer through the users' route"
+			case google && (strings.Contains(redir, "/sorry/") || code == "429"):
+				c.Why = "Google shows its \"unusual traffic\" page (CAPTCHA) for this exit IP"
+			case code == "429":
+				c.Why = igHName(f[1]) + " rate-limits this exit (http 429)"
 			case f[1] == "GOOGLE" && code != "204":
 				c.Why = "Google answers http " + code + " instead of 204"
-			case strings.Contains(redir, "/sorry/") || code == "429":
-				c.Why = "Google shows its \"unusual traffic\" page (CAPTCHA) for this exit IP"
+			case code[0] == '4' && code != "404":
+				// 404 is Instagram's plain answer for i.instagram.com/; 403, 451 … refuse the exit
+				c.Why = "http " + code + ": " + igHName(f[1]) + " refuses this exit"
 			case code[0] == '5':
 				c.Why = "http " + code
 			default:

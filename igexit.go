@@ -144,6 +144,18 @@ type igExRead struct {
 	// NoPlace: the app opened and named no place, while it does name one on other exits these
 	// hours: Google serves no Gemini to accounts on this exit.
 	NoPlace bool
+	// OffWarp: the route says WARP, but the agent itself has put Google on a proxy (its info
+	// gcc=PROXY: no WARP in an allowed country). The keyless page reads fine there, yet Google
+	// is not on WARP, which is the only exit the owner wants for it (igExGccMark).
+	OffWarp bool
+}
+
+// igExGccMark sets r.OffWarp from the agent's info, for a reading of the users' route.
+func igExGccMark(svc string, r *igExRead, inf map[string]string) {
+	if r == nil || svc != "GOOGLE" {
+		return
+	}
+	r.OffWarp = igIsWarp(r.Route) && inf["gcc"] == "PROXY"
 }
 
 // igExDomCC: Google's domain as a country code ("com.tr" -> TR, "co.uk" -> GB, "com" -> "").
@@ -172,6 +184,9 @@ func igExVerdict(svc string, r *igExRead) (string, string) {
 	}
 	if r.V6 == "no" {
 		return "bad", "WARP IPv6 passes no IPv6"
+	}
+	if r.OffWarp && svc == "GOOGLE" {
+		return "bad", "the agent has Google on a proxy: no WARP in an allowed country"
 	}
 	switch svc {
 	case "GOOGLE":
@@ -644,6 +659,9 @@ func (a *App) igExCheck(ctx context.Context, srv *Server) bool {
 		}
 		return false
 	}
+	for _, k := range svcs {
+		igExGccMark(k, read[k], inf)
+	}
 	again := false
 	now := time.Now()
 	for _, k := range svcs {
@@ -731,6 +749,11 @@ func (a *App) igExSet(ctx context.Context, srv *Server, svc, via string) (string
 	}
 	if svc == "GOOGLE" {
 		a.igExPlace(ctx, srv, m[svc], true) // the exit just changed: ask the browser now
+		if igIsWarp(via) {
+			// the agent may have put Google on a proxy right away (no WARP in an allowed
+			// country): that passes the keyless page but is not WARP
+			igExGccMark(svc, m[svc], a.igInfo(ctx, srv))
+		}
 	}
 	v, _ := igExVerdict(svc, m[svc])
 	return v, m[svc], nil
@@ -746,9 +769,12 @@ var igExPlaceProbe = gemProbe
 type igExPlaceT struct {
 	Place, Route string
 	Exit         string // the agent's Google WARP when the place was read
-	Refused      bool // the app's own refusal (its words, Google's 403 page)
-	Silent       bool // the app opened, waited, and named no place
-	At           time.Time
+	Refused      bool   // the app's own refusal (its words, Google's 403 page)
+	Silent       bool   // the app opened, waited, and named no place
+	// Captcha: the browser landed on Google's "unusual traffic" page (google.com/sorry). The
+	// keyless reading may still be a plain 200 there, while users get the captcha.
+	Captcha bool
+	At      time.Time
 }
 
 // igExPlaceTrust: "no place" counts as a refusal only while a place was seen on some exit this
@@ -782,6 +808,7 @@ func (a *App) igExPlace(ctx context.Context, srv *Server, r *igExRead, fresh boo
 		c = igExPlaceT{Route: r.Route, Exit: r.Exit, At: time.Now()}
 		if err == nil {
 			c.Place = gemPlace(p)
+			c.Captcha = c.Place == "" && (v == "captcha" || gemVerdict(p) == "captcha")
 			c.Refused = c.Place == "" && v == "refused" && gemVerdict(p) == "refused"
 			// the app itself, open, input box there, and no place after the probe's wait
 			c.Silent = c.Place == "" && v == "refused" && !c.Refused && p.Input && strings.HasPrefix(p.URL, gemURL)
@@ -794,7 +821,9 @@ func (a *App) igExPlace(ctx context.Context, srv *Server, r *igExRead, fresh boo
 		igExPlaceMem.Unlock()
 	}
 	r.Place = c.Place
-	if c.Refused && r.Flag == "" {
+	if c.Captcha {
+		r.Flag = "captcha" // igExVerdict reads it as bad, whatever the keyless page said
+	} else if c.Refused && r.Flag == "" {
 		r.Flag = "region"
 	}
 	if c.Silent {
@@ -998,6 +1027,10 @@ func (a *App) igExBack(ctx context.Context, srv *Server, svc string, rec IgAutoS
 		if m != nil {
 			if svc == "GOOGLE" {
 				a.igExPlace(ctx, srv, m[svc], false) // asked a moment ago, in igExSet
+				if igIsWarp(rec.Want) {
+					// not "back on WARP" while the agent has Google on its proxy fallback
+					igExGccMark(svc, m[svc], a.igInfo(ctx, srv))
+				}
 			}
 			v, _ = igExVerdict(svc, m[svc])
 			r = m[svc]
@@ -1087,6 +1120,7 @@ func (a *App) igExRelay(ctx context.Context, srv *Server, svc string, run *igExR
 		if m == nil {
 			continue
 		}
+		igExGccMark(svc, m[svc], infs[c.D.ID])
 		if v, _ := igExVerdict(svc, m[svc]); v != "ok" {
 			continue
 		}
@@ -1181,8 +1215,8 @@ func igExPortWord(port int) string {
 }
 
 // igExDonorPlace asks the test browser where Google places a donor's exit. bad: a country
-// without Gemini, Google's own refusal, or no place while the app is known to print places. No
-// answer from the browser is not bad: the keyless reading stands.
+// without Gemini, Google's own refusal, its captcha page, or no place while the app is known to
+// print places. No answer from the browser is not bad: the keyless reading stands.
 func (a *App) igExDonorPlace(ctx context.Context, ip string, port int) (place string, bad bool) {
 	igExPlaceMem.busy.Lock()
 	pctx, cancel := context.WithTimeout(ctx, 70*time.Second)
@@ -1198,6 +1232,9 @@ func (a *App) igExDonorPlace(ctx context.Context, ip string, port int) (place st
 		igExPlaceMem.seen = time.Now()
 		igExPlaceMem.Unlock()
 		return place, gemPlaceBad(place)
+	}
+	if v == "captcha" || gemVerdict(p) == "captcha" {
+		return "captcha", true // a relay that gives the users Google's captcha is no relay
 	}
 	if v == "refused" && gemVerdict(p) == "refused" {
 		return "refused", true
@@ -1230,6 +1267,19 @@ func (a *App) igExPatchInfo(id, svc, route string, r *igExRead) {
 	a.ig.m[id] = igEntry{m, e.at}
 }
 
+// igExNoVerdict: why a reading of svc gave no verdict (igExVerdict "": Google without its
+// country, a 5xx), in the service's own words.
+func igExNoVerdict(svc string, r *igExRead) string {
+	if svc == "GOOGLE" {
+		return "Google answered without saying where it places this exit"
+	}
+	code := ""
+	if r != nil {
+		code = r.Code
+	}
+	return igSvcName(svc) + " answered http " + orStr(code, "?") + " without a verdict"
+}
+
 // igExViewOf: the page's view of GOOGLE / YTM (auto-picked exit and why, the last reading).
 type igExView struct {
 	Mode  string `json:"mode"`           // auto | pin | off
@@ -1239,7 +1289,7 @@ type igExView struct {
 	Since int64  `json:"since,omitempty"` // when the panel moved it to Cur
 	Next  int64  `json:"next,omitempty"`  // when Want is tried again
 	OK    string `json:"ok,omitempty"`    // the last reading: ok | bad
-	Bad   string `json:"bad,omitempty"`  // why it read bad
+	Bad   string `json:"bad,omitempty"`   // why it read bad
 	Where string `json:"where,omitempty"`
 	At    int64  `json:"at,omitempty"`
 	// Fixing: it reads bad and the panel is still trying the other exits by itself (nothing to do
@@ -1267,7 +1317,7 @@ func (a *App) igExViewOf(id string, recs map[string]*IgAutoSvc) map[string]igExV
 			v.OK, v.Bad, v.At = l.OK, l.Why, l.At.Unix()
 			v.Where = igExWhere(k, &l.Read)
 			if v.OK == "" {
-				v.Bad = "Google answered without saying where it places this exit"
+				v.Bad = igExNoVerdict(k, &l.Read)
 			}
 		} else if v.Mode != "off" && time.Since(igExStarted) >= igExNoRead {
 			v.OK, v.Bad = "none", "not read for 25 min"
