@@ -3790,7 +3790,8 @@ async function igLoad(fresh) {
       if (IG.cur) IG.cur = IG.data.servers.find(x => x.id === IG.cur.id) || null;
       if (STATE.view === 'igproxy' && !$('.drawer,.modal') && !document.activeElement?.matches('input,select,textarea')) igRender();
       // servers still being read come in a few seconds later
-      clearTimeout(IG.again); if (IG.data.pending) IG.again = setTimeout(() => { if (STATE.view === 'igproxy') igLoad(); }, 5000);
+      // shown from the cache while the servers are read again: their new info a few seconds later
+      clearTimeout(IG.again); if (IG.data.pending || IG.data.behind) IG.again = setTimeout(() => { if (STATE.view === 'igproxy') igLoad(); }, IG.data.pending ? 5000 : 4000);
     } catch (e) { toast(e.message); }
     finally { IG.loading = null; $$('[data-igref]').forEach(b => b.classList.remove('busy')); }
   })();

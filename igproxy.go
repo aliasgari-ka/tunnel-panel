@@ -32,6 +32,7 @@ const (
 	igLocalBin  = "/usr/local/bin/igproxy"
 	igInfoTTL   = 20 * time.Second // a server's "igproxy info" is read again after this
 	igInfoWait  = 12 * time.Second // the server list waits this long for the slowest server
+	igInfoOld   = 10 * time.Minute // the page shows a cached info this old at once and reads it again behind
 )
 
 var igServices = []string{"IG", "GOOGLE", "YTM", "ADULT", "SPOTIFY", "SCLOUD", "SNAP",
@@ -335,9 +336,20 @@ func (a *App) igInfo(ctx context.Context, srv *Server) map[string]string {
 // unreachable server held the old panel's whole page for half a minute. Its read goes on and
 // fills the cache for the page's next look.
 func (a *App) igInfos(list []*Server, fresh bool) map[string]map[string]string {
+	res, _ := a.igInfosOld(list, fresh, 0)
+	return res
+}
+
+// igInfosOld: igInfos, but a cached info younger than old is answered at once while a new read
+// runs in the background (n = how many such reads were started). The IG Routing page asked
+// every server's agent again each time its 20 s cache had run out, so opening the page took
+// the slowest server's answer: about 3 s, up to igInfoWait (2026-12-03, the user: "Routing
+// comes up very late"). The page looks again a few seconds later for the new reads.
+func (a *App) igInfosOld(list []*Server, fresh bool, old time.Duration) (map[string]map[string]string, int) {
 	res := map[string]map[string]string{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
+	bg := 0
 	for _, s := range list {
 		a.ig.mu.Lock()
 		if a.ig.m == nil {
@@ -354,19 +366,24 @@ func (a *App) igInfos(list []*Server, fresh bool) map[string]map[string]string {
 			mu.Unlock()
 			continue
 		}
+		if ok && !fresh && e.info != nil && time.Since(e.at) < old {
+			if _, running := a.ig.inflight[s.ID]; !running {
+				ch := make(chan struct{})
+				a.ig.inflight[s.ID] = ch
+				go a.igInfoBg(s, ch)
+			}
+			bg++
+			a.ig.mu.Unlock()
+			mu.Lock()
+			res[s.ID] = e.info
+			mu.Unlock()
+			continue
+		}
 		ch, running := a.ig.inflight[s.ID]
 		if !running {
 			ch = make(chan struct{})
 			a.ig.inflight[s.ID] = ch
-			go func(s *Server, ch chan struct{}) {
-				ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-				defer cancel()
-				a.igInfo(ctx, s)
-				a.ig.mu.Lock()
-				delete(a.ig.inflight, s.ID)
-				a.ig.mu.Unlock()
-				close(ch)
-			}(s, ch)
+			go a.igInfoBg(s, ch)
 		}
 		a.ig.mu.Unlock()
 		wg.Add(1)
@@ -398,7 +415,18 @@ func (a *App) igInfos(list []*Server, fresh bool) map[string]map[string]string {
 		}(s, ch, e, ok)
 	}
 	wg.Wait()
-	return res
+	return res, bg
+}
+
+// igInfoBg: one server's read, its waiters told when it is done
+func (a *App) igInfoBg(s *Server, ch chan struct{}) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	a.igInfo(ctx, s)
+	a.ig.mu.Lock()
+	delete(a.ig.inflight, s.ID)
+	a.ig.mu.Unlock()
+	close(ch)
 }
 
 func (a *App) igForget(id string) {

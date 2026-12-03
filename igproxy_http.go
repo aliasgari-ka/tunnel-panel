@@ -83,7 +83,7 @@ type igServerView struct {
 func (s *Server2) igServers(w http.ResponseWriter, r *http.Request) {
 	user, admin := s.who(r)
 	list := s.igServersOf(user, admin, "")
-	infos := s.app.igInfos(list, r.URL.Query().Get("fresh") == "1")
+	infos, behind := s.app.igInfosOld(list, r.URL.Query().Get("fresh") == "1", igInfoOld)
 	out := []igServerView{}
 	for _, x := range list {
 		host := x.IPv4
@@ -117,7 +117,7 @@ func (s *Server2) igServers(w http.ResponseWriter, r *http.Request) {
 			pending++
 		}
 	}
-	writeJSON(w, map[string]any{"servers": out, "candidates": cands, "agent": sum, "agentAuto": s.app.igAgentStatus(), "t": time.Now().Unix(), "pending": pending})
+	writeJSON(w, map[string]any{"servers": out, "candidates": cands, "agent": sum, "agentAuto": s.app.igAgentStatus(), "t": time.Now().Unix(), "pending": pending, "behind": behind})
 }
 
 func (s *Server2) igInfoGet(w http.ResponseWriter, r *http.Request) {
