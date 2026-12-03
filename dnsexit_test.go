@@ -113,8 +113,8 @@ func TestDNSPinWanted(t *testing.T) {
 	if !dnsPinWanted(admin, bad, &dnsExitState{}, now) {
 		t.Fatal("the admin's failing server is not pinned")
 	}
-	if dnsPinWanted(other, bad, &dnsExitState{}, now) {
-		t.Fatal("another owner's server pinned by the loop")
+	if !dnsPinWanted(other, bad, &dnsExitState{}, now) {
+		t.Fatal("an owner's failing server is not pinned")
 	}
 	if dnsPinWanted(admin, ok, &dnsExitState{}, now) {
 		t.Fatal("a clean server pinned")
@@ -179,6 +179,9 @@ func TestDNSScriptsBash(t *testing.T) {
 	bash, err := exec.LookPath("bash")
 	if err != nil || runtime.GOOS == "windows" && os.Getenv("TP_BASH_TESTS") == "" {
 		t.Skip("no bash here")
+	}
+	if !strings.Contains(dnsPinScript, "100.64.0.0/10 $(ip -d -o link") {
+		t.Fatal("the pin does not leave tunnels' addresses alone")
 	}
 	for name, s := range map[string]string{"probe": dnsExitScript, "pin": dnsPinPrefix(false, true, "1.2.3.4") + dnsPinScript, "health": igHealthScript} {
 		if out, err := exec.Command(bash, "-n", "-c", s).CombinedOutput(); err != nil {

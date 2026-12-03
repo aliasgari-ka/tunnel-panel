@@ -24,8 +24,8 @@ package main
 //
 // The check runs a bash.ws leak test on the server: six names through the users' relay
 // (proxy mode) and six UDP queries to 8.8.8.8 / 1.1.1.1 (TUN mode), then reads which
-// resolvers asked bash.ws for them. "Run checks" shows it as the DNS line; the loop pins the
-// admin's servers by itself and tells the owner when a server still fails.
+// resolvers asked bash.ws for them. "Run checks" shows it as the DNS line; the loop pins every
+// server (the admin's and owners') by itself and tells the owner when a server still fails.
 
 import (
 	"context"
@@ -154,7 +154,7 @@ printf '%s\n' $SKIP > $S/skip
 cat > $P <<'PIN'
 #!/bin/sh
 # tunnel-panel: UDP DNS this server sends (users' VPN apps in TUN mode ask 8.8.8.8, 1.1.1.1, ...)
-# is answered by unbound on 127.0.0.1; unbound's own queries and our Iran servers are left alone
+# is answered by unbound on 127.0.0.1; unbound's own queries, the Iran servers and tunnels are left alone
 C=TPDNS
 case "$1" in
 up)
@@ -162,6 +162,9 @@ up)
   iptables -w -t nat -A $C -d 127.0.0.0/8 -j RETURN || exit 1
   iptables -w -t nat -A $C -m owner --uid-owner unbound -j RETURN || exit 1
   for ip in $(cat /etc/tp-dns/skip 2>/dev/null); do iptables -w -t nat -A $C -d "$ip" -j RETURN; done
+  # tunnels' own addresses: private ranges (inner tunnel IPs) and the far end of every tunnel link
+  for ip in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 $(ip -d -o link 2>/dev/null | grep -oE 'remote [0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | cut -d' ' -f2 | sort -u); do
+    iptables -w -t nat -A $C -d "$ip" -j RETURN; done
   iptables -w -t nat -A $C -p udp -j REDIRECT --to-ports 53 || exit 1
   iptables -w -t nat -C OUTPUT -p udp --dport 53 -j $C 2>/dev/null || iptables -w -t nat -I OUTPUT 1 -p udp --dport 53 -j $C ;;
 down)
@@ -416,10 +419,10 @@ func (a *App) dnsExitFix(ctx context.Context, srv *Server, undo bool) (DNSExit, 
 	return a.dnsExitRead(ctx, srv)
 }
 
-// ensureDNSPin: a newly prepared foreign server of the admin's gets the pin (a server the
-// owner turned it off on is left alone).
+// ensureDNSPin: every newly prepared foreign server gets the pin, the admin's and an owner's
+// (a server the owner turned it off on is left alone).
 func (a *App) ensureDNSPin(ctx context.Context, srv *Server, h Host, j *Job) {
-	if srv == nil || srv.Role != "foreign" || srv.Owner != "" || h == nil {
+	if srv == nil || srv.Role != "foreign" || h == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, dnsPinTmo)
@@ -468,11 +471,11 @@ func dnsExitStep(st *dnsExitState, v string, now time.Time) bool {
 	return false
 }
 
-// dnsPinWanted: the loop pins this server now (the admin's, failing, not turned off by
-// the owner, not tried in the last dnsPinRetry).
+// dnsPinWanted: the loop pins this server now (any owner's: failing, not turned off by the
+// owner, not tried in the last dnsPinRetry).
 func dnsPinWanted(srv *Server, d DNSExit, st *dnsExitState, now time.Time) bool {
 	v := d.Verdict()
-	return srv.Owner == "" && (v == "bad" || v == "many") && !d.Off && now.Sub(st.pinTry) >= dnsPinRetry
+	return srv != nil && (v == "bad" || v == "many") && !d.Off && now.Sub(st.pinTry) >= dnsPinRetry
 }
 
 func (a *App) dnsExitLoop() {
