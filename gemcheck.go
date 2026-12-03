@@ -37,13 +37,18 @@ type gemPage struct {
 	Input  bool   `json:"inp"`
 	SignIn bool   `json:"signin"`
 	Text   string `json:"t"`
+	// CC: the country Google places the IP in, from the page's own data (WIZ_global_data
+	// vXmutd: "TR","ZZ",…). Outside the EU the app prints no place line (2026-12-04: Turkey and
+	// the US read "Auto/Chat/Task" and no "From your IP address", while their Gemini works).
+	CC string `json:"cc,omitempty"`
 }
 
 const gemPageJS = `(() => { const t = (document.body && document.body.innerText) || '';
  return JSON.stringify({u: location.href, ti: document.title,
   inp: !!document.querySelector('rich-textarea, div.ql-editor[contenteditable="true"]'),
   signin: !!document.querySelector('a[href*="ServiceLogin"], a[href*="/signin"]'),
-  t: t.slice(0, 1500)}); })()`
+  t: t.slice(0, 1500), cc: (() => { try { const m = String((window.WIZ_global_data || {}).vXmutd || '').match(/"([A-Z]{2})"/);
+   return m ? m[1] : ''; } catch (e) { return ''; } })()}); })()`
 
 // Gemini's own words for an account it will not serve.
 var gemRefusals = []string{"not supported in your country", "isn't currently supported", "isn't available in your country",
@@ -86,7 +91,9 @@ const gemPlaced = "From your IP address"
 // does (it showed within 14 s on every exit Google serves).
 const gemAnonWait = 24 * time.Second
 
-// gemPlace is where the app says Google places the IP ("Nuremberg, Germany"), "" when it does not say.
+// gemPlace is where the app says Google places the IP ("Nuremberg, Germany"), "" when it does
+// not say. Without the place line, the country code of the page's data stands for it ("TR"; a
+// country without Gemini by its name, "Iran", so gemPlaceBad reads it).
 func gemPlace(p gemPage) string {
 	ls := strings.Split(p.Text, "\n")
 	for i, l := range ls {
@@ -94,8 +101,18 @@ func gemPlace(p gemPage) string {
 			return strings.TrimSpace(ls[i-1])
 		}
 	}
+	if cc := strings.ToUpper(strings.TrimSpace(p.CC)); len(cc) == 2 && cc != "ZZ" && p.Input && strings.HasPrefix(p.URL, gemURL) {
+		if n, bad := gemNoGeminiCC[cc]; bad {
+			return n
+		}
+		return cc
+	}
 	return ""
 }
+
+// gemNoGeminiCC: gemNoGeminiPlaces by country code.
+var gemNoGeminiCC = map[string]string{"IR": "Iran", "RU": "Russia", "CN": "China", "BY": "Belarus", "CU": "Cuba",
+	"SY": "Syria", "KP": "North Korea", "HK": "Hong Kong"}
 
 // gemNoGeminiPlaces: countries Google offers no Gemini in, as the app writes them. An exit placed
 // there opens the signed-out app like any other, and signed-in users get "not supported in your
@@ -129,8 +146,8 @@ func gemAnonVerdict(p gemPage) string {
 	case "refused", "captcha":
 		return v
 	}
-	if p.Input && strings.Contains(p.Text, gemPlaced) {
-		if gemPlaceBad(gemPlace(p)) {
+	if pl := gemPlace(p); p.Input && pl != "" {
+		if gemPlaceBad(pl) {
 			return "refused"
 		}
 		return "ok"

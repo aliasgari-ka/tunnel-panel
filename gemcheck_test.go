@@ -38,6 +38,11 @@ func TestGemAnonVerdict(t *testing.T) {
 		{gemPage{URL: gemURL, SignIn: true, Text: "Gemini isn't currently supported in your country. Stay tuned!"}, "refused"},
 		{gemPage{URL: "https://www.google.com/sorry/index?continue=x", Text: "Our systems have detected unusual traffic"}, "captcha"},
 		{gemPage{URL: gemURL, Text: "Gemini"}, ""},
+		// outside the EU the app has no place line; the page's own country code stands for it
+		{gemPage{URL: gemURL, Input: true, SignIn: true, CC: "TR", Text: app + "Sign in\nHi, I'm Gemini.\nAuto\nChat\nTask"}, "ok"},
+		{gemPage{URL: gemURL, Input: true, SignIn: true, CC: "IR", Text: app + "Sign in\nHi, I'm Gemini."}, "refused"},
+		{gemPage{URL: gemURL, Input: true, SignIn: true, CC: "ZZ", Text: app + "Sign in\nHi, I'm Gemini."}, ""},
+		{gemPage{URL: gemURL, SignIn: true, CC: "TR", Text: "Gemini"}, ""},
 	} {
 		if v := gemAnonVerdict(c.p); v != c.want {
 			t.Errorf("%q: verdict %q, want %q", c.p.Text, v, c.want)
