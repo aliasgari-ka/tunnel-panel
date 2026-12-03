@@ -47,14 +47,13 @@ ports = [%s]
 remote_addr = "%s:%s"
 transport = "%s"
 token = "%s"
-connection_pool = 8
-retry_interval = 3
+%sretry_interval = 3
 dial_timeout = 10
 nodelay = true
 preset = "%s"
 log_level = "info"
 skip_optz = true
-`, bracket(d.IRPub), tp, tr, tok, c.Opt("preset"))
+`, bracket(d.IRPub), tp, tr, tok, bpPool(c.Opt("preset"), tr), c.Opt("preset"))
 
 		return backpackPlans(c, irToml, khToml)
 	},
@@ -135,6 +134,30 @@ mtu = %s
 		ir.Unit.ExecStopPost = dir + "/fwd-down.sh"
 		return ir, kh, nil
 	},
+}
+
+// bpPool is the foreign side's pool for a preset. BackPack reads only the values, never the
+// preset label, so before this every preset ran on a pool of 8. On a plain transport
+// (stealth, tcp, ws…) each user connection takes one pooled connection and the pool refills
+// behind it, so 8 made every new user connection wait under load (a busy US tunnel answered
+// in ~1 s against ~200 ms on its other paths). A mux transport needs only a few sessions.
+func bpPool(preset, tr string) string {
+	pool, aggressive := 8, false
+	mux := bp2IsMux(tr)
+	switch preset {
+	case "turbo", "throughput":
+		if !mux {
+			pool, aggressive = 32, true
+		}
+	case "aggressive":
+		if mux {
+			pool = 16
+		} else {
+			pool = 64
+		}
+		aggressive = true
+	}
+	return fmt.Sprintf("connection_pool = %d\naggressive_pool = %v\n", pool, aggressive)
 }
 
 func backpackPlans(c *buildCtx, irToml, khToml string) (SidePlan, SidePlan, error) {
