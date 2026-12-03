@@ -120,7 +120,7 @@ var (
 type igExRead struct {
 	Code string // http code ("000" = no connection)
 	Dom  string // Gemini: Google's domain for the exit ("de", "com", "com.tr"); YTM: YouTube's GL
-	Flag string // "region" = the service's own "not available here" page
+	Flag string // "region" = the service's own "not available here" page; "captcha" = Google's "unusual traffic" page
 	// V6: on warp6 only, whether IPv6 really passes through the WARPs that carry the service
 	// ("ok", "no"; "" = not on warp6 / not measured). A WARP whose IPv6 is dead still answers over
 	// Cloudflare's shared IPv4: the keyless page reads fine there, a signed-in Gemini does not
@@ -178,8 +178,8 @@ func igExVerdict(svc string, r *igExRead) (string, string) {
 		if code == "403" {
 			return "bad", "Google refuses the IP (403)"
 		}
-		if code == "429" {
-			return "bad", "Google asks for a captcha"
+		if code == "429" || r.Flag == "captcha" {
+			return "bad", "Google shows its \"unusual traffic\" page (captcha) for this exit"
 		}
 		if r.Colab == "403" || r.Colab == "404" {
 			return "bad", "Google Colab refuses the IP (" + r.Colab + ")"
@@ -235,13 +235,22 @@ ss -ltn 2>/dev/null | grep -q ':%d ' || { echo NORELAY; echo __RC=0; exit 0; }
 UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"
 X="-x socks5h://127.0.0.1:%d"
 f=$(mktemp)
-g(){ local c d fl=- i
-  for i in 1 2; do
-    c=$(curl -s -m 15 -A "$UA" $X -H 'Accept-Language: en-US,en;q=0.9' -o "$f" -w '%%{http_code}' https://gemini.google.com/app 2>/dev/null)
-    [ "${c:-000}" != 000 ] && break; sleep 2
+g(){ local r c d fl=- i k
+  # Google's "unusual traffic" page is a 302 to google.com/sorry: no country, no 403, and the test
+  # browser may still pass it - so it is read here, 3 times (a WARP route spreads connections over
+  # its WARPs, and one captcha'd IP cuts only the users it gets). xe101, 2026-12-03: Google on
+  # 51.195.47.137 and later on WARP's shared IPv4 got the captcha while the ladder read "ok".
+  for k in 1 2 3; do
+    for i in 1 2; do
+      r=$(curl -s -m 15 -A "$UA" $X -H 'Accept-Language: en-US,en;q=0.9' -o "$f" -w '%%{http_code} %%{redirect_url}' https://gemini.google.com/app 2>/dev/null); c=${r%%%% *}
+      [ "${c:-000}" != 000 ] && break; sleep 2
+    done
+    case "${r#* }" in *google.*/sorry*) fl=captcha; break;; esac
+    grep -qsi "unusual traffic from your computer" "$f" && { fl=captcha; break; }
+    [ "${c:-000}" = 000 ] && break
   done
   d=$(grep -oE 'og[.]qtm[^"]*","[a-z.]{2,8}"' "$f" | head -1 | sed -E 's/.*"([a-z.]+)"$/\1/')
-  grep -qsi "not supported in your country\|isn.\{1,6\}t currently supported\|not available in your country\|not available in your region" "$f" && fl=region
+  [ "$fl" = captcha ] || ! grep -qsi "not supported in your country\|isn.\{1,6\}t currently supported\|not available in your country\|not available in your region" "$f" || fl=region
   echo "X GOOGLE ${c:-000} ${d:--} $fl $(v6 GOOGLE) $(rt GOOGLE) $(cb) $(ga)"; }
 ga(){ local x; x=$(cat /run/igproxy/gwarp_active 2>/dev/null); echo "${x:--}"; }  # Google's WARP now
 cb(){ local c i  # Colab: only where the agent sends it on Google's route
@@ -330,8 +339,8 @@ func igExParse(lines []string) (map[string]*igExRead, bool) {
 		if r.Dom == "-" {
 			r.Dom = ""
 		}
-		if len(f) > 4 && f[4] == "region" {
-			r.Flag = "region"
+		if len(f) > 4 && (f[4] == "region" || f[4] == "captcha") {
+			r.Flag = f[4]
 		}
 		if len(f) > 5 && (f[5] == "ok" || f[5] == "no") {
 			r.V6 = f[5]

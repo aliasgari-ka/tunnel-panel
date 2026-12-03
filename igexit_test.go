@@ -690,3 +690,59 @@ func TestIgExV6SkipsOutOfPool(t *testing.T) {
 		t.Fatal("the probe belongs to the users' relay only")
 	}
 }
+
+// xe101, 2026-12-03: Google's "unusual traffic" page is a 302 to google.com/sorry - no 403, no
+// country. The reading flags it (also when only one of the reads gets it: a WARP route spreads
+// the users over its WARPs) and the verdict is bad, whatever the test browser's place says.
+func TestIgExGoogleCaptcha(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	s := igExScript([]string{"GOOGLE"}, 12371)
+	i := strings.Index(s, "g(){")
+	end := "$(cb) $(ga)\"; }"
+	j := strings.Index(s[i:], end)
+	if i < 0 || j < 0 {
+		t.Fatal("no g() in the script")
+	}
+	gfn := s[i : i+j+len(end)]
+	dir := t.TempDir()
+	// fake curl: read number $SORRY (1-based) gets the captcha redirect, the others a Gemini page
+	fake := `#!/bin/bash
+o=; while [ $# -gt 0 ]; do case "$1" in -o) o=$2; shift;; esac; shift; done
+echo x >> "$NFILE"; n=$(wc -l < "$NFILE")
+if [ "$n" = "$SORRY" ]; then : > "$o"; echo -n "302 https://www.google.com/sorry/index?continue=https://gemini.google.com/app"
+else echo '"og.qtm","de"' > "$o"; echo -n "200 "; fi
+`
+	if err := os.WriteFile(filepath.Join(dir, "curl"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(sorry string) string {
+		nf := filepath.Join(dir, "n"+sorry)
+		sh := "UA=x; X=; f=$(mktemp); v6(){ echo -; }; rt(){ echo -; }; cb(){ echo -; }; ga(){ echo -; }\n" + gfn + "\ng; rm -f \"$f\"\n"
+		cmd := exec.Command("bash", "-c", sh)
+		cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "NFILE="+nf, "SORRY="+sorry)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("g(): %v %s", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	for _, n := range []string{"1", "3"} {
+		out := run(n)
+		m, ok := igExParse([]string{out})
+		if !ok || m["GOOGLE"] == nil || m["GOOGLE"].Flag != "captcha" {
+			t.Fatalf("captcha on read %s: %q -> %+v", n, out, m["GOOGLE"])
+		}
+		r := m["GOOGLE"]
+		r.Place = "Germany"
+		if v, why := igExVerdict("GOOGLE", r); v != "bad" || !strings.Contains(why, "captcha") {
+			t.Errorf("captcha on read %s: verdict %q %q", n, v, why)
+		}
+	}
+	out := run("9")
+	m, _ := igExParse([]string{out})
+	if r := m["GOOGLE"]; r == nil || r.Flag != "" || r.Dom != "de" {
+		t.Fatalf("no captcha: %q -> %+v", out, r)
+	}
+}
