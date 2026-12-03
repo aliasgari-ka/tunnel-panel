@@ -4693,10 +4693,10 @@ function igtSvc(i, s) {
   const via = (g) => `<span class="chip">${esc(igViaW(i[g], i))}</span>`;
   if (s.k === 'RELAY') return igtRow('warn', 'Services through the users\' route', '', '', esc(s.why), `<button class="btn sm" data-igdo="deploy">Update agent</button>`);
   if (s.k === 'DNS') {
-    // where a DNS-leak test places the server's resolver, next to the exit IP's country
+    // what a DNS-leak test (bash.ws) shows for the users' route: the exit IP and the resolvers that asked for its names
     const det = `<span>Exit IP: <b>${esc(s.ip || '?')}</b></span><span>DNS: <b>${esc(s.loc || '?')}</b></span>`;
-    const btn = s.warn ? '<button class="btn sm" data-igdns="fix">Use public DNS</button>' : s.mine ? moreMenu([{ label: 'Put the old DNS back', attr: 'data-igdns="undo"' }]) : '';
-    return igtRow(s.warn ? 'warn' : 'ok', 'DNS (leak test)', '', det, esc(s.why || ''), btn);
+    const btn = !s.ok || s.warn ? '<button class="btn sm" data-igdns="fix">Resolve on this server</button>' : s.mine ? moreMenu([{ label: 'Put the old DNS back', attr: 'data-igdns="undo"' }]) : '';
+    return igtRow(!s.ok ? 'bad' : s.warn ? 'warn' : 'ok', 'DNS (leak test)', '', det, esc(s.why || ''), btn);
   }
   const g = s.k === 'IG' ? 'ig' : 'google', name = { IG: 'Instagram', GOOGLE: 'Google', GEMINI: 'Gemini' }[s.k] || s.k;
   const cc = s.k === 'IG' ? i.igcc : i.gcc;
@@ -4753,18 +4753,18 @@ function igtHealthDraw() {
   $$('[data-sp1]', box).forEach(b => b.onclick = () => igtHeavy('speedtest', b.dataset.sp1));
   $$('[data-igdns]', box).forEach(b => b.onclick = () => igtDns(b.dataset.igdns === 'undo'));
 }
-// the DNS line's fix: the server resolves at 1.1.1.1 / 8.8.8.8 (they answer from the nearest site); undo puts the old setting back
+// the DNS line's fix: unbound on the server answers its names and its users' DNS (one resolver in a leak test: the server itself); undo puts the old setting back
 async function igtDns(undo) {
   if (IGT.busy || !IG.cur) return;
   const id = IG.cur.id;
-  if (!confirm(undo ? L(`Put the old DNS setting back on ${IG.cur.name}?`, `تنظیم قبلی DNS روی ${IG.cur.name} برگردد؟`)
-    : L(`Set the DNS of ${IG.cur.name} to the public resolvers 1.1.1.1 and 8.8.8.8? They answer from the nearest site, so a DNS-leak test shows the exit's country. The old setting is kept and can be put back; the router is not restarted.`,
-      `DNS سرور ${IG.cur.name} روی DNSهای عمومی 1.1.1.1 و 8.8.8.8 تنظیم شود؟ این‌ها از نزدیک‌ترین نقطه جواب می‌دهند و تست نشت DNS کشور خروجی را نشان می‌دهد. تنظیم قبلی نگه داشته می‌شود و قابل برگشت است؛ روتر ری‌استارت نمی‌شود.`))) return;
+  if (!confirm(undo ? L(`Put the old DNS setting back on ${IG.cur.name}? The panel will not pin it again by itself.`, `تنظیم قبلی DNS روی ${IG.cur.name} برگردد؟ پنل دیگر خودش آن را عوض نمی‌کند.`)
+    : L(`Let ${IG.cur.name} resolve names itself? A small resolver (unbound) is installed on it and users' DNS goes to it, so a DNS-leak test shows one resolver: this server, in its own country. The old setting is kept and can be put back; nothing is restarted but the resolver.`,
+      `نام‌ها روی خود ${IG.cur.name} پیدا شوند؟ یک DNS کوچک (unbound) روی سرور نصب می‌شود و DNS کاربران هم به آن می‌رود؛ تست نشت DNS فقط یک سرور نشان می‌دهد: خود همین سرور، در کشور خودش. تنظیم قبلی نگه داشته می‌شود و قابل برگشت است؛ جز خود DNS چیزی ری‌استارت نمی‌شود.`))) return;
   IGT.busy = Date.now(); IGT.err = ''; igtHealthDraw();
   try {
     const r = await api('/igproxy/dns', undo ? { id, undo: true } : { id, fix: true });
     if (IGT.srv === id && IGT.h) IGT.h.svcs = IGT.h.svcs.filter(x => x.k !== 'DNS').concat([r.check]);
-    toast(undo ? 'The old DNS setting is back' : r.verdict === 'bad' ? 'Set, but the resolver still reads another country' : 'DNS is now in the exit\'s country');
+    toast(undo ? 'The old DNS setting is back' : r.verdict === 'ok' ? 'DNS is answered by the server itself' : 'Set, but the leak test still shows other resolvers');
   } catch (e) { if (IGT.srv === id) IGT.err = e.message; }
   IGT.busy = 0;
   if (IG.cur && IG.cur.id === id && IG.tab === 'tools') igtHealthDraw();
