@@ -89,10 +89,18 @@ UC=/etc/unbound/unbound.conf.d/tp-local.conf; UD=/etc/systemd/system/unbound.ser
 F=` + dnsOldEntry + `; B=/etc/resolv.conf.tp-bak
 export DEBIAN_FRONTEND=noninteractive
 ` + dnsQuery + `chk(){ local n=0 h; for h in www.google.com i.instagram.com www.cloudflare.com; do timeout 6 getent ahostsv4 $h >/dev/null 2>&1 && n=$((n+1)); done; [ $n -ge 2 ]; }
+wres(){ # wres <file>: its text becomes /etc/resolv.conf; a file locked by hand (chattr +i, so DHCP can't rewrite it) is unlocked for the write and locked again
+  local i=0 r=0
+  lsattr -d /etc/resolv.conf 2>/dev/null | awk '{print $1}' | grep -q i && i=1
+  [ $i = 1 ] && chattr -i /etc/resolv.conf 2>/dev/null
+  cat "$1" > /etc/resolv.conf 2>/dev/null || r=1
+  [ $i = 1 ] && chattr +i /etc/resolv.conf 2>/dev/null
+  return $r
+}
 setres(){ # 1: the system resolver asks 127.0.0.1; 0: the setting from before the panel
   if [ "$1" = 0 ]; then
     if [ -f $F ]; then rm -f $F; systemctl restart systemd-resolved; fi
-    if [ -f $B ]; then cat $B > /etc/resolv.conf && rm -f $B; fi
+    if [ -f $B ]; then wres $B && rm -f $B; fi
     return 0
   fi
   if systemctl is-active -q systemd-resolved 2>/dev/null && grep -q '^nameserver 127\.0\.0\.53' /etc/resolv.conf; then
@@ -101,9 +109,9 @@ setres(){ # 1: the system resolver asks 127.0.0.1; 0: the setting from before th
       '# undo: the panel (IG Routing > Tests > Run checks > DNS > Put the old DNS back)' '[Resolve]' 'DNS=' 'DNS=127.0.0.1' 'Domains=~.' > $F # ~. : before the link's (DHCP) resolvers too
     systemctl restart systemd-resolved; sleep 1
   else
-    [ -f $B ] || cp -L /etc/resolv.conf $B 2>/dev/null || return 5
+    local nb=0; [ -f $B ] || { cp -L /etc/resolv.conf $B 2>/dev/null || return 5; nb=1; }
     { grep -E '^(options|search|domain) ' $B; echo 'nameserver 127.0.0.1'; } > /etc/resolv.conf.tp-new
-    cat /etc/resolv.conf.tp-new > /etc/resolv.conf 2>/dev/null || { rm -f /etc/resolv.conf.tp-new; return 5; }
+    wres /etc/resolv.conf.tp-new || { rm -f /etc/resolv.conf.tp-new; [ $nb = 1 ] && rm -f $B; return 5; }
     rm -f /etc/resolv.conf.tp-new
   fi
 }
