@@ -61,6 +61,8 @@ const igMusicScript = `igmus(){
     [ "${c%% *}" = 200 ] && [ "${c##* }" -ge 20000 ] 2>/dev/null && { echo ok; return; }
     sleep 3
   done
+  # no answer at all (a timeout through the relay) says nothing about music: undecided, not "no"
+  case "${c%% *}" in 000|"") echo "err audio no answer"; return;; esac
   echo "no audio file http ${c%% *}"
 }
 IGMUS_PY='

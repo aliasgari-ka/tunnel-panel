@@ -118,3 +118,42 @@ func TestIgHGemini(t *testing.T) {
 		t.Fatalf("other services touched: %+v", r.Svcs[0])
 	}
 }
+
+// The captcha / rate limit is named before Google's "not 204" line, each service in its own
+// words, and a 4xx refusal is a failure (404 stays Instagram's plain answer).
+func TestIgParseHealthCodes(t *testing.T) {
+	r := igParseHealth([]string{
+		"S\tGOOGLE\t302\t0.2\thttps://www.google.com/sorry/index?continue=x",
+		"S\tIG\t429\t0.3\t",
+		"S\tIG\t403\t0.3\t",
+		"S\tGEMINI\t403\t0.3\t",
+		"S\tIG\t404\t0.3\t",
+		"S\tGEMINI\t429\t0.3\t",
+		"S\tGOOGLE\t301\t0.2\thttps://www.google.de/",
+	})
+	want := []struct {
+		k  string
+		ok bool
+		in string
+	}{
+		{"IG", false, "Instagram rate-limits this exit (http 429)"},
+		{"IG", false, "http 403: Instagram refuses this exit"},
+		{"IG", true, ""},
+		{"GOOGLE", false, "CAPTCHA"},
+		{"GOOGLE", false, "Google answers http 301 instead of 204"},
+		{"GEMINI", false, "http 403: Gemini refuses this exit"},
+		{"GEMINI", false, "CAPTCHA"},
+	}
+	if len(r.Svcs) != len(want) {
+		t.Fatalf("%d services: %+v", len(r.Svcs), r.Svcs)
+	}
+	for n, w := range want {
+		s := r.Svcs[n]
+		if s.K != w.k || s.OK != w.ok || (w.in == "" && s.Why != "") || !strings.Contains(s.Why, w.in) {
+			t.Errorf("%d: %+v, want %s ok=%v %q", n, s, w.k, w.ok, w.in)
+		}
+		if s.K == "IG" && strings.Contains(s.Why, "Google") {
+			t.Errorf("Instagram labelled as Google: %q", s.Why)
+		}
+	}
+}

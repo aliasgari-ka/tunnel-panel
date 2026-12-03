@@ -39,14 +39,14 @@ var igServices = []string{"IG", "GOOGLE", "YTM", "ADULT", "SPOTIFY", "SCLOUD", "
 	"TELEGRAM", "WHATSAPP", "DISCORD", "NETFLIX", "DISNEY", "PRIME", "TWITCH", "APPLE", "SHAZAM", "GAMES", "DEV", "CUSTOM"}
 
 var (
-	igANSI    = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
-	igNum     = regexp.MustCompile(`^[1-9][0-9]{0,3}$`)
-	igVia     = regexp.MustCompile(`^(proxy|proxy[1-9][0-9]*|warp|warp6|ipv6|direct)$`)
-	igWord    = regexp.MustCompile(`^[A-Za-z0-9._:/\-]{0,80}$`)
-	igSite    = regexp.MustCompile(`^[A-Za-z0-9._:/*\-]{1,200}$`)
-	igCC      = regexp.MustCompile(`^[A-Z]{2}( [A-Z]{2}){0,60}$`)
-	igParts   = regexp.MustCompile(`^(routes|proxies|ig|tg|opts)( (routes|proxies|ig|tg|opts))*$`)
-	igBackup  = regexp.MustCompile(`^([A-Za-z0-9]+)-([0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6})\.igpx$`)
+	igANSI   = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
+	igNum    = regexp.MustCompile(`^[1-9][0-9]{0,3}$`)
+	igVia    = regexp.MustCompile(`^(proxy|proxy[1-9][0-9]*|warp|warp6|ipv6|direct)$`)
+	igWord   = regexp.MustCompile(`^[A-Za-z0-9._:/\-]{0,80}$`)
+	igSite   = regexp.MustCompile(`^[A-Za-z0-9._:/*\-]{1,200}$`)
+	igCC     = regexp.MustCompile(`^[A-Z]{2}( [A-Z]{2}){0,60}$`)
+	igParts  = regexp.MustCompile(`^(routes|proxies|ig|tg|opts)( (routes|proxies|ig|tg|opts))*$`)
+	igBackup = regexp.MustCompile(`^([A-Za-z0-9]+)-([0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6})\.igpx$`)
 )
 
 // ---- the agent script
@@ -270,6 +270,10 @@ func igStateOf(S map[string]string, rc int, text string) string {
 		st = "GUARD"
 	case ig && igWarpMissing(S) != "":
 		st = "NOWARP"
+	case ig && igIsWarp(S["google"]) && S["gcc"] == "PROXY":
+		// the agent found no WARP in an allowed country and put Google on a proxy: it works,
+		// but not on WARP, which is the only exit the owner wants for Google
+		st = "GPROXY"
 	case ig && S["outdated"] == "1":
 		st = "UPDATE"
 	case ig:

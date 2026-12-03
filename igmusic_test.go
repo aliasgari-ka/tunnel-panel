@@ -113,6 +113,7 @@ func TestIgMusicScriptRuns(t *testing.T) {
 	cases := []struct{ search, audio, want string }{
 		{"ok", "200 500000", "M ok"},
 		{"ok", "403 0", "M no audio file http 403"},
+		{"ok", "000 0", "M err audio no answer"},
 		{"empty", "200 500000", "M no music search empty"},
 		{"region", "200 500000", "M no music not offered on this exit"},
 		{"logout", "200 500000", "M err test account not accepted"},

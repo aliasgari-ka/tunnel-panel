@@ -193,7 +193,7 @@ func TestIgExScript(t *testing.T) {
 		t.Error("format error in the script")
 	}
 	// the users' route asks IPv6 through the WARPs; the own-IP read (12371) does not
-	if !strings.Contains(s, "v6(){\n  [ \"$(awk") ||!strings.Contains(s, "2606:4700:4700::1111") || !strings.Contains(s, "$(v6 GOOGLE)") {
+	if !strings.Contains(s, "v6(){\n  [ \"$(awk") || !strings.Contains(s, "2606:4700:4700::1111") || !strings.Contains(s, "$(v6 GOOGLE)") {
 		t.Error("users' route: no IPv6 check")
 	}
 	if o := igExScript([]string{"GOOGLE"}, 12371); strings.Contains(o, "2606:4700") || !strings.Contains(o, "v6(){ echo -; }") {
@@ -744,5 +744,122 @@ else echo '"og.qtm","de"' > "$o"; echo -n "200 "; fi
 	m, _ := igExParse([]string{out})
 	if r := m["GOOGLE"]; r == nil || r.Flag != "" || r.Dom != "de" {
 		t.Fatalf("no captcha: %q -> %+v", out, r)
+	}
+}
+
+// The test browser landing on Google's captcha page (google.com/sorry) is a bad exit, whatever the
+// keyless page said: a plain 200 there read "ok" while the users got the captcha, and a relay
+// donor with the captcha was taken.
+func TestIgExPlaceCaptcha(t *testing.T) {
+	old := igExPlaceProbe
+	defer func() { igExPlaceProbe = old }()
+	sorry := gemPage{URL: "https://www.google.com/sorry/index?continue=x", Text: "Our systems have detected unusual traffic from your computer network."}
+	igExPlaceProbe = func(ctx context.Context, proxy string) (string, gemPage, error) {
+		return "captcha", sorry, nil
+	}
+	a := &App{}
+	r := &igExRead{Code: "200", Dom: "de", Route: "warp6", Exit: "2", Colab: "200"}
+	a.igExPlace(context.Background(), &Server{ID: "place-captcha", IPv4: "9.9.9.7"}, r, true)
+	if r.Flag != "captcha" {
+		t.Fatalf("captcha not carried to the reading: %+v", r)
+	}
+	if v, why := igExVerdict("GOOGLE", r); v != "bad" || !strings.Contains(why, "captcha") {
+		t.Fatalf("verdict %s %q", v, why)
+	}
+	// from the 30-minute memory too
+	r2 := &igExRead{Code: "200", Dom: "de", Route: "warp6", Exit: "2", Colab: "200"}
+	a.igExPlace(context.Background(), &Server{ID: "place-captcha", IPv4: "9.9.9.7"}, r2, false)
+	if r2.Flag != "captcha" {
+		t.Fatalf("cached captcha lost: %+v", r2)
+	}
+	// a donor whose exit gets the captcha is no relay
+	if p, bad := a.igExDonorPlace(context.Background(), "9.9.9.6", gemRelayPort); !bad || p != "captcha" {
+		t.Fatalf("donor with the captcha: place %q bad %v", p, bad)
+	}
+	// the page's own captcha words without the probe's verdict count too
+	igExPlaceProbe = func(ctx context.Context, proxy string) (string, gemPage, error) {
+		return "refused", sorry, nil
+	}
+	if _, bad := a.igExDonorPlace(context.Background(), "9.9.9.6", gemRelayPort); !bad {
+		t.Fatal("donor with the captcha page read good")
+	}
+}
+
+// gcc=PROXY: the agent found no WARP in an allowed country and put Google on a proxy while the
+// route still says warp6. That is not Google on WARP: no strong ok, no move back "on WARP".
+func TestIgExGoogleProxyIsNotWarp(t *testing.T) {
+	inf := igParseInfo(0, "ig=warp6 google=warp6 gact=- gcc=PROXY warps=4 router=active redirect=ON", "")
+	r := &igExRead{Code: "204", Dom: "de", Route: "warp6", Colab: "200", Place: "Frankfurt, Germany"}
+	if v, _ := igExVerdict("GOOGLE", r); v != "ok" {
+		t.Fatalf("setup: %s", v)
+	}
+	igExGccMark("GOOGLE", r, inf)
+	v, why := igExVerdict("GOOGLE", r)
+	if v != "bad" || why != "the agent has Google on a proxy: no WARP in an allowed country" {
+		t.Fatalf("Google on the agent's proxy read %s %q", v, why)
+	}
+	// a WARP in an allowed country: fine again
+	r2 := &igExRead{Code: "204", Dom: "de", Route: "warp6", Colab: "200", Place: "Frankfurt, Germany"}
+	igExGccMark("GOOGLE", r2, igParseInfo(0, "ig=warp6 google=warp6 gact=3 gcc=DE router=active redirect=ON", ""))
+	if v, _ := igExVerdict("GOOGLE", r2); v != "ok" || r2.OffWarp {
+		t.Fatalf("Google on WARP 3 in DE: %s %+v", v, r2)
+	}
+	// a route that is not WARP: gcc says nothing (the agent's old file)
+	r3 := &igExRead{Code: "204", Dom: "de", Route: "proxy2", Colab: "200"}
+	igExGccMark("GOOGLE", r3, map[string]string{"gcc": "PROXY"})
+	if r3.OffWarp {
+		t.Fatal("proxy2 marked off WARP")
+	}
+	// YouTube Music does not follow Google's gcc
+	r4 := &igExRead{Code: "200", Dom: "DE", Route: "warp6"}
+	igExGccMark("YTM", r4, inf)
+	if v, _ := igExVerdict("YTM", r4); v != "ok" {
+		t.Fatalf("YTM: %s", v)
+	}
+}
+
+// An undecided reading is said in the service's own words: YouTube Music got Google's
+// "answered without saying where it places this exit".
+func TestIgExNoVerdictText(t *testing.T) {
+	id := "noverdict-test"
+	igExMarkV(id, "YTM", &igExRead{Code: "503", Dom: "DE"}, "", "")
+	igExMarkV(id, "GOOGLE", &igExRead{Code: "200", Dom: "com"}, "", "")
+	defer func() { igExMem.Lock(); delete(igExMem.live, id); igExMem.Unlock() }()
+	v := (&App{}).igExViewOf(id, map[string]*IgAutoSvc{})
+	if got := v["YTM"].Bad; got != "YouTube Music answered http 503 without a verdict" {
+		t.Errorf("YTM: %q", got)
+	}
+	if got := v["GOOGLE"].Bad; got != "Google answered without saying where it places this exit" {
+		t.Errorf("GOOGLE: %q", got)
+	}
+}
+
+// The page: Gemini failing on the proxy fallback is red (the FAIL check comes first, as in
+// igLine), and the new GPROXY state has a label and its Persian words.
+func TestIgPageGoogleProxyState(t *testing.T) {
+	js, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(js)
+	i := strings.Index(s, "function igCellHealth(")
+	if i < 0 {
+		t.Fatal("no igCellHealth")
+	}
+	body := s[i:]
+	body = body[:strings.Index(body, "\n}")]
+	fail, proxy := strings.Index(body, "if (ck === 'FAIL')"), strings.Index(body, "i.gcc === 'PROXY'")
+	if fail < 0 || proxy < 0 || fail > proxy {
+		t.Errorf("igCellHealth: the FAIL check (%d) must come before the gcc=PROXY warning (%d)", fail, proxy)
+	}
+	if !strings.Contains(s, "GPROXY: ['Google on a proxy (no allowed WARP)', 'bad']") {
+		t.Error("IGST has no GPROXY")
+	}
+	fa, err := os.ReadFile("web/i18n.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(fa), `"Google on a proxy (no allowed WARP)": "Google روی پروکسی (وارپ مجاز ندارد)"`) {
+		t.Error("no Persian for GPROXY")
 	}
 }
