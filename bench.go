@@ -53,6 +53,11 @@ type BenchResult struct {
 	// others over from earlier runs: without their own time an old result (even the ★ best)
 	// showed as measured by the newest run. 0 = from before this was kept (the run's time).
 	At int64 `json:"at,omitempty"`
+	// Fails: how many measurements in a row it has failed on this route (0 = it worked, or
+	// was never measured). At benchGiveUp the automatic run of every method stops measuring it
+	// (benchGivenUp): a route that passes only a few protocols spent half an hour and hundreds
+	// of MB each week on methods that can't work there.
+	Fails int `json:"fails,omitempty"`
 	// Opts: the alternative options (carrier) it works with on this route, when the
 	// defaults passed no traffic; apply and hot standby use them (routeOpts)
 	Opts map[string]string `json:"opts,omitempty"`
@@ -442,6 +447,15 @@ func (a *App) bench(srv *Server, req BenchRequest) (*Job, error) {
 			left[l.Method] = l.Why
 		}
 	}
+	if req.Auto && len(req.Methods) == 0 && !req.All {
+		// the automatic run of every method: not the ones that failed here every time
+		now := time.Now().Unix()
+		for _, e := range a.benchResults(req.IranID, req.ForeignID, req.Family) {
+			if _, ok := left[e.Method]; !ok && benchGivenUp(e, now) {
+				left[e.Method] = benchGaveUpWhy
+			}
+		}
+	}
 	for _, m := range methods {
 		if !supportsFamily(m, req.Family) {
 			continue
@@ -530,10 +544,19 @@ func (a *App) bench(srv *Server, req BenchRequest) (*Job, error) {
 		earlierAt := a.lastBenchAt(req.IranID, req.ForeignID, req.Family)
 		req.started = time.Now().Unix()
 		keepEarlier := len(req.Methods) > 0
-		measured := 0 // methods actually deployed and measured in this run
+		streak := a.benchFailStreaks(req.IranID, req.ForeignID, req.Family)
+		measured := 0    // methods actually deployed and measured in this run
+		stopped := false // an automatic run that made way for a panel update
 		for i, m := range cands {
 			if ctx.Err() != nil {
 				break // cancelled
+			}
+			if req.Auto && updWaiting.Load() {
+				// a panel update waits for the jobs to end: automatic runs, route after route and
+				// half an hour each, kept it waiting for hours. What is measured so far is kept.
+				j.log("stopped here: a panel update is waiting to be installed — the rest is measured by a later automatic run")
+				stopped = true
+				break
 			}
 			r := BenchResult{Method: m.ID, Title: m.Title, Kind: "forward", At: time.Now().Unix()}
 			if benchIsL3(m, nil) {
@@ -621,6 +644,9 @@ func (a *App) bench(srv *Server, req BenchRequest) (*Job, error) {
 				measured--
 				break
 			}
+			if !r.OK && !r.Skipped {
+				r.Fails = benchFailsBefore(earlier, streak, m.ID) + 1
+			}
 			out = append(out, r)
 			// publish partial results so the page shows progress even after a reload
 			partial := withEarlier(append([]BenchResult(nil), out...), earlier, earlierAt)
@@ -630,14 +656,14 @@ func (a *App) bench(srv *Server, req BenchRequest) (*Job, error) {
 		if a.benchGeneration() != gen {
 			earlier = nil
 		}
-		if keepEarlier || ctx.Err() != nil {
+		if keepEarlier || ctx.Err() != nil || stopped {
 			out = withEarlier(out, earlier, earlierAt)
 		}
 		if measured == 0 {
 			// nothing new (all skipped or cancelled at once): the route's results and history
 			// stay as they were, so it doesn't look freshly measured
 			j.log("DONE — nothing was measured")
-			if ctx.Err() == nil {
+			if ctx.Err() == nil && !stopped {
 				a.benchFailed(req, "nothing was measured: every method was skipped or left out on this route")
 			}
 			j.finish("ok")
@@ -645,7 +671,7 @@ func (a *App) bench(srv *Server, req BenchRequest) (*Job, error) {
 		}
 		rankBench(out)
 		a.setBench(req.IranID, req.ForeignID, req.Family, out)
-		a.recordBench(req, out, len(req.Methods) == 0 && ctx.Err() == nil)
+		a.recordBench(req, out, len(req.Methods) == 0 && ctx.Err() == nil && !stopped)
 		if best := firstOK(out); best != nil {
 			j.log("DONE — best: %s (score %.0f, ↓%.0f/↑%.0f Mbps, %.1f ms)",
 				best.Title, best.Score, best.DownMbps, best.UpMbps, best.RTTms)
@@ -955,6 +981,78 @@ func rankBench(rs []BenchResult) {
 	if len(rs) > 0 && rs[0].OK {
 		rs[0].Recommended = true
 	}
+}
+
+// benchGiveUp: after this many failed measurements in a row with nothing passing, the automatic
+// run of every method leaves a method out on the route; benchGiveUpRetry later it tries once
+// more. A run of every method started by hand ("Every method") always measures it.
+const (
+	benchGiveUp      = 3
+	benchGiveUpRetry = 30 * 24 * time.Hour
+)
+
+// benchGaveUpWhy is the reason such a method has in the automatic run's log.
+const benchGaveUpWhy = "failed every time on this route — the automatic benchmark stopped measuring it (\"Every method\" by hand measures it again)"
+
+// benchNoTraffic: the failure says the route passes nothing for the method (not a config or
+// start error, which says nothing about the route).
+func benchNoTraffic(e string) bool {
+	return strings.Contains(e, "no traffic passes") || strings.Contains(e, "no bulk data passes") || strings.Contains(e, "can't run on this")
+}
+
+// benchGivenUp: the automatic run of every method leaves e's method out now.
+func benchGivenUp(e BenchResult, now int64) bool {
+	return !e.OK && !e.Skipped && e.Fails >= benchGiveUp && benchNoTraffic(e.Error) && now-e.At < int64(benchGiveUpRetry.Seconds())
+}
+
+// benchFailsBefore: how many times in a row method mid had failed on the route before this
+// measurement — its earlier result's count, or (a result saved before the count was kept) the
+// failed measurements of it the saved runs still show.
+func benchFailsBefore(earlier []BenchResult, streak map[string]int, mid string) int {
+	for _, e := range earlier {
+		if e.Method == mid {
+			if e.OK || e.Skipped {
+				return 0
+			}
+			return max(e.Fails, streak[mid], 1)
+		}
+	}
+	return 0
+}
+
+// benchFailStreaks counts, per method, the failed measurements in a row the route's saved runs
+// show, newest first up to one that worked (a result carried from run to run counts once).
+func (a *App) benchFailStreaks(iran, foreign, family string) map[string]int {
+	out, done, seen := map[string]int{}, map[string]bool{}, map[string]map[int64]bool{}
+	a.store.View(func(st *State) {
+		for i := len(st.BenchHistory) - 1; i >= 0; i-- {
+			h := st.BenchHistory[i]
+			if h.IranID != iran || h.ForeignID != foreign || h.Family != family {
+				continue
+			}
+			for _, r := range h.Results {
+				if r.Skipped || done[r.Method] {
+					continue
+				}
+				if r.OK {
+					done[r.Method] = true
+					continue
+				}
+				at := r.At
+				if at == 0 {
+					at = h.At
+				}
+				if seen[r.Method] == nil {
+					seen[r.Method] = map[int64]bool{}
+				}
+				if !seen[r.Method][at] {
+					seen[r.Method][at] = true
+					out[r.Method]++
+				}
+			}
+		}
+	})
+	return out
 }
 
 func firstOK(rs []BenchResult) *BenchResult {

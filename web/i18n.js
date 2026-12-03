@@ -1717,6 +1717,13 @@ window.TP_FA = {
 "Log": "لاگ",
 "left out (not measured)": "کنار گذاشته شده (اندازه‌گیری نشد)",
 // the Benchmark page: the best method per route, details folded
+"past run": "اجرای قبلی",
+"from an earlier run": "از اجرای قبلی",
+"show the whole error": "نمایش کامل خطا",
+"Switched off on this route — measured only, not ranked (switch a method on in the Routes page to use it)": "در این مسیر خاموش‌اند — فقط اندازه‌گیری شده‌اند و رتبه ندارند (برای استفاده، روش را در صفحهٔ مسیرها روشن کنید)",
+"1 method doesn't work on this route": "۱ روش در این مسیر کار نمی‌کند",
+"— failed every time; the automatic benchmark no longer measures them": "— هر بار ناموفق بوده؛ بنچمارک خودکار دیگر اندازه‌شان نمی‌گیرد",
+"“Every method” measures them again.": "با «همهٔ روش‌ها» دوباره اندازه‌گیری می‌شوند.",
 "The best method on each route and when it was measured. Click a route for the numbers of every method.": "بهترین روش هر مسیر و زمان اندازه‌گیری آن. برای دیدن عدد همهٔ روش‌ها روی مسیر کلیک کنید.",
 "▶ Measure a route": "▶ اندازه‌گیری یک مسیر",
 "▶ Measure": "▶ اندازه‌گیری",
@@ -1986,6 +1993,8 @@ window.TP_FA = {
     [/^(\d+) outages? · ([0-9dhms]+) down$/, '$1 قطعی · $2 قطع'],
     [/^▾ (\d+) short drops \(under 1 min\)$/, '▾ $1 قطعی کوتاه (زیر ۱ دقیقه)'],
     // the Benchmark page: the best method per route
+    [/^(\d+) methods don't work on this route$/, '$1 روش در این مسیر کار نمی‌کنند'],
+    [/^measured (\d+) of (\d+) methods — the others are from earlier runs$/, 'این اجرا $1 روش از $2 روش را اندازه گرفت — بقیه از اجراهای قبلی‌اند'],
     [/^🤖 Routes in use are measured automatically every (\d+) h$/, '🤖 مسیرهای در حال استفاده هر $1 ساعت خودکار اندازه‌گیری می‌شوند'],
     [/^▲ (\d+)% faster than the users' method:$/, '▲ $1٪ سریع‌تر از روش کاربران:'],
     [/^Routes with no running tunnel \((\d+)\)$/, 'مسیرهای بدون تانل روشن ($1)'],

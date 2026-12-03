@@ -3149,7 +3149,7 @@ function tunnelModal(t) {
 // watches it (BN.runs survives navigation, /bench/active re-attaches after a reload). Routes with no
 // server in common are measured at the same time: BN.runs holds each run the page follows, by job.
 let benchPoll = null;
-const BN = { runs: new Map(), view: {}, open: new Set() };
+const BN = { runs: new Map(), view: {}, open: new Set(), folds: new Set(), html: '' };
 const bnKey = (i, f) => i + '|' + (f || '');
 // the run the page follows on a route+family (running, or just finished and not closed), or null
 const bnRunOf = (iran, foreign, fam) => [...BN.runs.values()].find(r => r.req.iranId === iran && (r.req.foreignId || '') === (foreign || '') && (r.req.family || 'v4') === fam) || null;
@@ -3190,6 +3190,10 @@ function viewBench(w) {
   // one click handler for the whole list: rows open and close, buttons act on their route
   $('#bnlist', w).onclick = bnClick;
   $('#bnlist', w).onkeydown = (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.hasAttribute && e.target.hasAttribute('data-row')) { e.preventDefault(); bnClick(e); } };
+  // a fold the user opened (failed methods, history, not measured…) stays open: the list is redrawn
+  // as the data comes in (every 2 s while a benchmark runs), and each redraw closed them all
+  $('#bnlist', w).addEventListener('toggle', (e) => { const k = e.target.dataset && e.target.dataset.fk; if (!k) return; if (e.target.open) BN.folds.add(k); else BN.folds.delete(k); }, true);
+  BN.html = '';
   BN.plans = {}; // what "Every method" measures changes with the Routes page's switches and the tunnels: asked again each visit
   bnLoad();
   // the runs this page follows, then re-attach to the running (or just finished) ones on the server
@@ -3273,6 +3277,8 @@ function bnUse(p, fam) {
 // users' method failed) · better (another method is clearly faster) · old (measured too long ago) ·
 // good (users are on the best, or close) · idle (no tunnel runs on this family here)
 const BN_RANK = { live: 0, bad: 1, fail: 2, better: 3, unmeasured: 4, none: 4, old: 5, good: 6, idle: 7 };
+// the methods left out on the route over f (the Routes page's switches)
+const bnOff = (p, f) => new Set(((BND.skip || {})[bnKey(p.iran, p.foreign)] || []).filter(x => x.endsWith('|' + f)).map(x => x.slice(0, -f.length - 1)));
 function bnState(p, f) {
   const { hist, st } = BND;
   const runs = hist.filter(r => r.iranId === p.iran && (r.foreignId || '') === p.foreign && r.family === f); // newest first
@@ -3280,7 +3286,8 @@ function bnState(p, f) {
   let run = runs[0] || null, results = run ? run.results || [] : [];
   const live = running && br.live && br.live.length;
   if (live) { results = br.live; run = { at: Math.max(...br.live.map(r => r.at || 0)) || Math.floor(Date.now() / 1000), live: true }; }
-  const ok = results.filter(r => r.ok), best = ok[0] || null;
+  // the best: of the methods switched on for the route (one left out there is measured, not offered)
+  const off = bnOff(p, f), ok = results.filter(r => r.ok), best = ok.find(r => !off.has(r.method)) || null;
   const { users, standby } = bnUse(p, f);
   const uOk = ok.find(x => users.has(x.method)) || null;
   const uRes = uOk || results.find(x => users.has(x.method)) || null;
@@ -3296,7 +3303,7 @@ function bnState(p, f) {
   else if (!ok.length) kind = 'fail';
   // the users' method failed in this run, or this run left it out (a partial run, or skipped)
   else if (!uOk) kind = uRes && !uRes.skipped ? 'bad' : 'unmeasured';
-  else if (best.method !== uOk.method && (uOk.downMbps || 0) > 0 && (gain = (best.downMbps || 0) / uOk.downMbps - 1) >= 0.15) kind = 'better';
+  else if (best && best.method !== uOk.method && (uOk.downMbps || 0) > 0 && (gain = (best.downMbps || 0) / uOk.downMbps - 1) >= 0.15) kind = 'better';
   else if (stale) kind = 'old';
   else kind = 'good';
   if (kind !== 'better') gain = 0;
@@ -3327,7 +3334,7 @@ function bnPaint() {
   const routes = bnRoutes().filter(p => p.fams.length);
   BN.byKey = new Map(routes.map(p => [p.k, p]));
   bnAuto();
-  if (!routes.length) { list.innerHTML = `<div class="card empty"><div class="big">📊</div><h3>No routes yet</h3><p class="muted">Add a tunnel, or measure two servers with “▶ Measure a route”.</p></div>`; bnFoot(); return; }
+  if (!routes.length) { BN.html = ''; list.innerHTML = `<div class="card empty"><div class="big">📊</div><h3>No routes yet</h3><p class="muted">Add a tunnel, or measure two servers with “▶ Measure a route”.</p></div>`; bnFoot(); return; }
   const all = routes.map(p => ({ p, s: bnRouteState(p) }));
   const order = (a, b) => BN_RANK[a.s.kind] - BN_RANK[b.s.kind] || (b.s.gain - a.s.gain) || a.p.label.localeCompare(b.p.label);
   // routes users are on first; the ones no tunnel runs on (measured only) folded below
@@ -3335,11 +3342,18 @@ function bnPaint() {
   const head = `<div class="bn-or bn-oh"><span>Route</span><span>Best method</span><span>Last measured</span><span></span><span></span></div>`;
   const rows = (xs) => xs.map(x => { try { return bnRow(x.p, x.s); } catch (e) { console.error(e); return `<div class="bn-or"><span data-notr>${esc(x.p.label)}</span><span class="faint">couldn't be drawn: ${esc(e.message)}</span></div>`; } }).join('');
   const restOpen = BN.restOpen || !main.length || rest.some(x => BN.open.has(x.p.k));
-  list.innerHTML = (main.length ? `<div class="card bn-ot">${head}${rows(main)}</div>` : '')
+  const html = (main.length ? `<div class="card bn-ot">${head}${rows(main)}</div>` : '')
     + (rest.length ? `<details class="bn-rest"${restOpen ? ' open' : ''}><summary>${main.length ? `Routes with no running tunnel (${rest.length})` : `Measured routes (${rest.length})`}</summary><div class="card bn-ot">${head}${rows(rest)}</div></details>` : '');
-  const rd = $('.bn-rest', list); if (rd) rd.ontoggle = () => { BN.restOpen = rd.open; };
-  // the open rows' "Every method" plans, from the server once per route and family
-  $$('[data-plan]', list).forEach(bnPlan);
+  // redrawn only when what it shows changed, and without moving the page: a redraw under the
+  // reader's finger (every 2 s while a benchmark runs) closed what they had open and jumped
+  if (html !== BN.html || !list.firstElementChild || list.firstElementChild.classList.contains('skel')) {
+    const se = document.scrollingElement, y = se ? se.scrollTop : 0;
+    list.innerHTML = html; BN.html = html;
+    const rd = $('.bn-rest', list); if (rd) rd.ontoggle = () => { BN.restOpen = rd.open; };
+    // the open rows' "Every method" plans, from the server once per route and family
+    $$('[data-plan]', list).forEach(bnPlan);
+    if (se && se.scrollTop !== y) se.scrollTop = y;
+  }
   bnFoot();
 }
 // the automatic benchmark in one line under the table; its interval behind "Change"
@@ -3351,8 +3365,10 @@ function bnAuto() {
   const due = (st.routes || []).filter(r => r.next).sort((a, b) => a.next - b.next)[0];
   const tip = hrs ? `only the methods running on each route, at most ${st.autoMB || 3} MB each way per method; every method once in ${(st.fullEvery || 7) * hrs} h` : 'routes are measured only when you run the benchmark';
   const open = !!$('#bnset[open]', box);
-  box.innerHTML = `<div class="bn-au" title="${esc(tip)}"><span>${hrs ? `🤖 Routes in use are measured automatically every ${hrs} h` : '🤖 Automatic benchmark is off'}</span>${hrs && due ? `<small class="faint">${due.next <= now ? 'a route is due now' : 'next ' + bnIn(due.next)}</small>` : ''}
+  const html = `<div class="bn-au" title="${esc(tip)}"><span>${hrs ? `🤖 Routes in use are measured automatically every ${hrs} h` : '🤖 Automatic benchmark is off'}</span>${hrs && due ? `<small class="faint">${due.next <= now ? 'a route is due now' : 'next ' + bnIn(due.next)}</small>` : ''}
       ${isAdmin() ? `<details class="bn-set" id="bnset"${open ? ' open' : ''}><summary>Change</summary><form class="bn-edit" id="bnaf"><label><span>every</span><input name="hours" class="mono" inputmode="numeric" value="${esc(st.set || '')}" placeholder="24" aria-label="hours"><span>h</span></label><button class="btn sm">Save</button><small class="faint">0 = off</small></form></details>` : ''}</div>`;
+  if (html === box._h && box.firstElementChild) return;
+  box.innerHTML = html; box._h = html;
   const fm = $('#bnaf', box);
   if (fm) fm.onsubmit = oneAtATime(fm, async () => { try { await api('/bench/auto', { hours: fm.hours.value.trim() }); toast('Saved'); if (STATE.settings) STATE.settings.autoBench = fm.hours.value.trim(); fm.hours.blur(); const d = $('#bnset', box); if (d) d.open = false; bnLoad(); } catch (e) { alertModal('Automatic benchmark', e.message); } });
 }
@@ -3367,11 +3383,11 @@ function bnRow(p, R) {
   const tn = p.tunnels.length ? `<small class="bn-tns"><span class="led${on.length ? ' on' : ''}"></span><bdi data-notr>${p.tunnels.map(t => esc(t.name)).join(', ')}</bdi></small>` : '<small class="faint">no tunnel</small>';
   const meth = (id) => `<b><bdi data-notr>${esc(methodTitle(id))}</bdi></b>`;
   const famTag = (ff) => multi ? `<span class="chip bn-ft">${famName(ff)}</span>` : '';
-  const errBtn = (e) => `<button class="bn-why bn-bad" data-err="${esc(e || 'failed')}">✕ ${esc(shortErr(e))}</button>`;
+  const errBtn = (e) => `<button class="bn-why bn-bad" data-err="${esc(e || 'failed')}" title="show the whole error">✕ ${esc(shortErr(e))}</button>`;
   const um = [...s.users], uName = um.length ? meth((s.uRes && s.uRes.method) || um[0]) : '';
   const same = !!(R.best && s.uOk && R.best.f === f && R.best.x.method === s.uOk.method);
   const bestCell = R.best ? `<span class="bn-mt"><span class="bn-star">★</span> ${meth(R.best.x.method)}${famTag(R.best.f)}</span>${bnNums(R.best.x)}`
-    : s.run && !s.run.live ? '<span class="bn-bad">no method worked</span>' : `<span class="faint">${R.running ? '…' : 'not measured yet'}</span>`;
+    : s.run && !s.run.live && !s.ok.length ? '<span class="bn-bad">no method worked</span>' : s.run && !s.run.live ? '<span class="faint">—</span>' : `<span class="faint">${R.running ? '…' : 'not measured yet'}</span>`;
   // how the method users are on compares: one short line under the best
   const st = (cls, h2) => `<span class="bn-st ${cls}">${h2}</span>`;
   const note = {
@@ -3412,7 +3428,7 @@ function bnPlan(box) {
   const paint = (pl) => {
     const n = (pl.methods || []).length, left = pl.left || [], off = pl.off || [];
     box.innerHTML = `<span class="faint">Every method here: ${bnCostAll(n, pl.maxMB || maxMB)}</span>${off.length ? ` <span class="chip" title="left out on this route (Routes page): measured only, not deployed">${off.length === 1 ? '1 left out on this route' : `${off.length} left out on this route`}</span>` : ''}`
-      + (left.length ? `<details class="bn-adv"><summary>Not measured (${left.length})</summary><div class="bn-left">${left.map(x => `<div><b>${esc(methodTitle(x.method))}</b> <span class="faint">${esc(x.why)}</span></div>`).join('')}</div></details>` : '');
+      + (left.length ? `<details class="bn-adv" data-fk="${esc(k)}|left"${BN.folds.has(k + '|left') ? ' open' : ''}><summary>Not measured (${left.length})</summary><div class="bn-left">${left.map(x => `<div><b>${esc(methodTitle(x.method))}</b> <span class="faint">${esc(x.why)}</span></div>`).join('')}</div></details>` : '');
   };
   BN.plans = BN.plans || {};
   if (BN.plans[k]) return paint(BN.plans[k]);
@@ -3450,9 +3466,14 @@ function bnFamSection(p, f) {
   let fresh;
   if (!run) fresh = '<span class="pill off">never measured</span>';
   else if (run.live) fresh = '<span class="pill acc">measuring now…</span>';
-  else { const age = now - run.at, c = pick ? 'acc' : age > 7 * 86400 ? 'bad' : age > 2 * every ? 'warn' : 'on'; fresh = `<span class="pill ${c}" title="${esc(new Date(run.at * 1000).toLocaleString())}">${pick ? 'past run · ' : ''}measured ${bnAge(run.at)}</span>`; }
-  const ok = results.filter(r => r.ok), bad = results.filter(r => !r.ok && !r.skipped), skipped = results.filter(r => r.skipped);
-  const top = Math.max(1, ...ok.map(r => r.downMbps || 0));
+  // (the time is the run's: when it finished. A method it didn't measure says so on its own line.)
+  else { const age = now - run.at, c = pick ? 'acc' : age > 7 * 86400 ? 'bad' : age > 2 * every ? 'warn' : 'on'; fresh = `<span class="pill ${c}" title="${esc(new Date(run.at * 1000).toLocaleString())}">${pick ? '<span>past run</span> · ' : ''}<span>last run</span> <span>${bnAge(run.at)}</span></span>`; }
+  // ranked: the methods switched on for the route. One left out there (Routes page) is measured
+  // too, but shown apart: it was ranked among the others with an Apply button that can't use it
+  const off = bnOff(p, f), okAll = results.filter(r => r.ok), ok = okAll.filter(r => !off.has(r.method)), okOff = okAll.filter(r => off.has(r.method));
+  // failed: the ones that failed every time (the automatic benchmark gave them up) apart from the news
+  const giveUp = st.giveUp || 3, bad = results.filter(r => !r.ok && !r.skipped), dead = bad.filter(r => (r.fails || 0) >= giveUp), failed = bad.filter(r => (r.fails || 0) < giveUp), skipped = results.filter(r => r.skipped);
+  const top = Math.max(1, ...okAll.map(r => r.downMbps || 0));
   // each method's ↓ over the saved runs (oldest first; a result carried into a later run counts once)
   const trend = (mid) => {
     const pts = [], seen = new Set();
@@ -3464,26 +3485,35 @@ function bnFamSection(p, f) {
   const prevAt = run && run.live ? ((runs[0] || {}).at || 0) : ((runs[runs.indexOf(run) + 1] || {}).at || 0);
   const carried = (x) => !!x.at && !!run && (!run.live && run.start ? x.at < run.start : prevAt > 0 && x.at <= prevAt);
   const carrier = (x) => x.opts ? Object.entries(x.opts).map(([k, v]) => `${k} ${v}`).join(', ') : '';
-  const rows = ok.map((x, i) => {
-    const old = carried(x);
-    const tags = ((BND.skip[bnKey(p.iran, p.foreign)] || []).includes(x.method + '|' + f) ? '<span class="chip" title="left out on this route (Routes page): measured only, not deployed">off on this route</span>' : '') + (users.has(x.method) ? '<span class="chip bn-u">👥 users on it</span>' : '') + (standby.has(x.method) ? '<span class="chip bn-s">⚡ standby</span>' : '') + (carrier(x) ? `<span class="chip" title="the default carrier passes nothing here; this one does" data-notr>${esc(carrier(x))}</span>` : '');
-    return `<div class="bn-row${i === 0 ? ' best' : ''}${users.has(x.method) ? ' users' : ''}">
-      <span class="bn-rk">${i === 0 ? '★' : i + 1}</span>
-      <div class="bn-m"><b>${esc(methodTitle(x.method))}</b>${tags ? `<span class="bn-tags">${tags}</span>` : ''}${old ? `<small class="bn-old" title="this run didn't measure it: its result is from an earlier run">⏱ <span>measured ${bnAge(x.at)}</span></small>` : ''}</div>
+  const older = (x) => carried(x) ? `<small class="bn-old" title="this run didn't measure it: its result is from an earlier run">⏱ <span>from an earlier run</span> · <span>${bnAge(x.at)}</span></small>` : '';
+  const own = run && !run.live ? [...okAll, ...bad].filter(x => !carried(x)).length : 0, all = okAll.length + bad.length;
+  if (run && !run.live && own < all) fresh += `<small class="faint bn-own">measured ${own} of ${all} methods — the others are from earlier runs</small>`;
+  const row = (x, i, isOff) => {
+    const tags = (isOff ? '<span class="chip" title="left out on this route (Routes page): measured only, not deployed">off on this route</span>' : '') + (users.has(x.method) ? '<span class="chip bn-u">👥 users on it</span>' : '') + (standby.has(x.method) ? '<span class="chip bn-s">⚡ standby</span>' : '') + (carrier(x) ? `<span class="chip" title="the default carrier passes nothing here; this one does" data-notr>${esc(carrier(x))}</span>` : '');
+    return `<div class="bn-row${!isOff && i === 0 ? ' best' : ''}${users.has(x.method) ? ' users' : ''}${isOff ? ' off' : ''}">
+      <span class="bn-rk">${isOff ? '–' : i === 0 ? '★' : i + 1}</span>
+      <div class="bn-m"><b>${esc(methodTitle(x.method))}</b>${tags ? `<span class="bn-tags">${tags}</span>` : ''}${older(x)}</div>
       <div class="bn-sp"><div class="bn-bar"><i style="width:${Math.max(3, Math.round((x.downMbps || 0) / top * 100))}%"></i></div>
         <span class="bn-n"><b>↓ ${bnMb(x.downMbps || 0)}</b> <span class="faint">↑ ${bnMb(x.upMbps || 0)}</span> <small>Mbps</small></span></div>
       <span class="bn-lat"><span><b>${(x.rttMs || 0).toFixed(0)}</b> <small>ms</small>${x.lossKnown ? ` <span class="${x.lossPct >= 5 ? 'bn-bad' : 'faint'}">· ${x.lossPct.toFixed(0)}% <small>loss</small></span>` : ''}</span><small class="bn-jt" title="how much the delay varies"><span>jitter</span> <span dir="ltr" data-notr>${(x.jitterMs || 0).toFixed(1)} ms</span></small></span>
       <span class="bn-tr">${bnSpark(trend(x.method))}</span>
-      <button class="btn sm ghost" data-apply="${esc(x.method)}" data-fam="${f}" title="Switch one of this route's tunnels to this method">Apply</button></div>`;
-  }).join('');
+      ${isOff ? '<span></span>' : `<button class="btn sm ghost" data-apply="${esc(x.method)}" data-fam="${f}" title="Switch one of this route's tunnels to this method">Apply</button>`}</div>`;
+  };
+  const rows = ok.map((x, i) => row(x, i, false)).join('')
+    + (okOff.length ? `<div class="bn-sub faint">Switched off on this route — measured only, not ranked (switch a method on in the Routes page to use it)</div>${okOff.map(x => row(x, 0, true)).join('')}` : '');
   // the users' method failed (or wasn't measured) in this run: said first, it is what matters
-  const usersWarn = [...users].filter(m => !ok.some(x => x.method === m) && run && !run.live).map(m => {
+  const usersWarn = [...users].filter(m => !okAll.some(x => x.method === m) && run && !run.live).map(m => {
     const x = results.find(y => y.method === m);
-    return `<div class="bn-warn">⚠ <span>Users are on ${esc(methodTitle(m))}, but in this run it</span> ${x ? (x.skipped ? '<span>was not measured</span>' : `<button class="bn-why" data-err="${esc(x.error || 'failed')}">✕ ${esc(shortErr(x.error))}</button>`) : '<span>was not measured</span>'}</div>`;
+    return `<div class="bn-warn">⚠ <span>Users are on ${esc(methodTitle(m))}, but in this run it</span> ${x ? (x.skipped ? '<span>was not measured</span>' : `<button class="bn-why" data-err="${esc(x.error || 'failed')}" title="show the whole error">✕ ${esc(shortErr(x.error))}</button>`) : '<span>was not measured</span>'}</div>`;
   }).join('');
-  const failBox = fail && (!run || run.live || fail.at > run.at) ? `<div class="bn-warn bad">✕ <span>${fail.auto ? 'Automatic run' : 'Last run'} ${bnAge(fail.at)} measured nothing:</span> <button class="bn-why" data-err="${esc(fail.error)}">${esc(shortErr(fail.error))}</button></div>` : '';
-  const fails = bad.length || skipped.length ? `<details class="bn-fails"><summary>${bad.length ? `<span class="bn-bad">✕ ${bad.length} failed</span>` : ''}${bad.length && skipped.length ? ' · ' : ''}${skipped.length ? `<span class="faint">${skipped.length} not measured</span>` : ''}</summary>
-      ${bad.map(x => `<div class="bn-f"><b>${esc(methodTitle(x.method))}</b>${users.has(x.method) ? '<span class="chip bn-u">👥 users on it</span>' : ''}<button class="bn-why" data-err="${esc(x.error || 'failed')}" title="show the whole error">${esc(shortErr(x.error))}</button></div>`).join('')}
+  const failBox = fail && (!run || run.live || fail.at > run.at) ? `<div class="bn-warn bad">✕ <span>${fail.auto ? 'Automatic run' : 'Last run'} ${bnAge(fail.at)} measured nothing:</span> <button class="bn-why" data-err="${esc(fail.error)}" title="show the whole error">${esc(shortErr(fail.error))}</button></div>` : '';
+  const fold = (n) => ` data-fk="${esc(vk + '|' + n)}"${BN.folds.has(vk + '|' + n) ? ' open' : ''}`;
+  const failRow = (x, quiet) => `<div class="bn-f"><b>${esc(methodTitle(x.method))}</b>${users.has(x.method) ? '<span class="chip bn-u">👥 users on it</span>' : ''}<button class="bn-why" data-err="${esc(x.error || 'failed')}" title="show the whole error">${esc(shortErr(x.error))}</button>${quiet ? (x.at ? `<small class="faint bn-old0">${bnAge(x.at)}</small>` : '') : older(x)}</div>`;
+  // what never worked here is not news: one quiet line, apart from what failed lately
+  const deadFold = dead.length ? `<details class="bn-fails bn-dead"${fold('dead')}><summary><span>${dead.length === 1 ? "1 method doesn't work on this route" : `${dead.length} methods don't work on this route`}</span> <small class="faint">— failed every time; the automatic benchmark no longer measures them</small></summary>
+      ${dead.map(x => failRow(x, true)).join('')}<div class="bn-f sk faint">“Every method” measures them again.</div></details>` : '';
+  const fails = failed.length || skipped.length ? `<details class="bn-fails"${fold('fails')}><summary>${failed.length ? `<span class="bn-bad">✕ ${failed.length} failed</span>` : ''}${failed.length && skipped.length ? ' · ' : ''}${skipped.length ? `<span class="faint">${skipped.length} not measured</span>` : ''}</summary>
+      ${failed.map(x => failRow(x)).join('')}
       ${skipped.map(x => `<div class="bn-f sk"><b>${esc(methodTitle(x.method))}</b><span class="faint">not measured:</span> <span class="faint">${esc(x.error || '')}</span></div>`).join('')}</details>` : '';
   // cost of a run: each method moves at most maxMB each way
   const k = bnKey(p.iran, p.foreign), maxMB = st.maxMB || 6;
@@ -3503,13 +3533,15 @@ function bnFamSection(p, f) {
   return h(`<div class="bn-fam${running ? ' live' : ''}">
     <div class="bn-fh"><b class="bn-fn">${famName(f)}</b>${fresh}<span class="bn-sp1"></span>${cost}${runBtn}</div>
     ${failBox}${usersWarn}
-    ${ok.length ? `<div class="bn-rows">${rows}</div>` : run ? '<div class="bn-none">No method worked in this run.</div>' : '<div class="bn-none faint">Not measured yet — press “▶ Measure” to see which methods work here.</div>'}
-    ${fails}
-    <div class="bn-meta">${next}${runs.length > 1 ? `<details class="bn-hist"${pick ? ' open' : ''}><summary>History · ${runs.length} runs</summary><div class="bn-hl">${hl}</div></details>` : ''}</div></div>`);
+    ${okAll.length ? `<div class="bn-rows">${rows}</div>` : run ? '<div class="bn-none">No method worked in this run.</div>' : '<div class="bn-none faint">Not measured yet — press “▶ Measure” to see which methods work here.</div>'}
+    ${fails}${deadFold}
+    <div class="bn-meta">${next}${runs.length > 1 ? `<details class="bn-hist" data-fk="${esc(vk)}|hist"${pick || BN.folds.has(vk + '|hist') ? ' open' : ''}><summary>History · ${runs.length} runs</summary><div class="bn-hl">${hl}</div></details>` : ''}</div></div>`);
 }
 function bnFoot() {
   const box = $('#bnfoot'); if (!box) return;
-  box.innerHTML = isAdmin() && BND.hist.length ? '<button class="btn sm ghost danger" id="bhclear">Clear history</button>' : '';
+  const html = isAdmin() && BND.hist.length ? '<button class="btn sm ghost danger" id="bhclear">Clear history</button>' : '';
+  if (html === box._h && (box.firstElementChild || !html)) return; // (a redraw reset the button's "click again")
+  box.innerHTML = html; box._h = html;
   const c = $('#bhclear', box);
   if (c) c.onclick = async (e) => { if (!confirmInline(e.target, 'Click again to clear')) return; try { await api('/bench/history', { Clear: true }); bnLoad(); } catch (er) { alertModal('Error', er.message); } };
 }
@@ -3602,11 +3634,13 @@ function bnRunCard(r) {
   const state = running ? '' : j.status === 'ok' ? 'Finished' : j.status === 'cancelled' ? 'Cancelled' : 'Stopped with an error';
   const err = !running && j.status !== 'ok' && j.status !== 'cancelled' ? [...lines].reverse().find(l => /ERROR/.test(l)) : '';
   const old = $('details', box), open = old ? old.open : false, log = $('.logbox', box), stick = !log || log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
-  box.innerHTML = `<div class="card bn-runc ${running ? 'on' : j.status === 'ok' ? 'ok' : 'bad'}">
+  const html = `<div class="card bn-runc ${running ? 'on' : j.status === 'ok' ? 'ok' : 'bad'}">
     <div class="bn-rh"><b>${running ? 'Benchmark running' : esc(state)}</b><span data-notr>${esc(label)}</span><span>· ${famName(req.family)}</span>
       <span class="bn-sp1"></span>${running ? '<button class="btn sm danger" data-cancel>■ Cancel</button>' : '<button class="btn sm ghost" data-close>✕</button>'}</div>
     ${running ? `<div class="bn-prog"><i style="width:${n ? Math.round((i - 0.5) / n * 100) : 3}%"></i></div><div class="bn-now"><span>${n ? `Method ${i} of ${n}` : 'Preparing…'}</span>${cur ? ` · <b data-notr>${esc(cur)}</b>` : ''} <span class="faint">· continues on the server if you leave</span></div>` : `<div class="bn-now">${err ? `<span class="bn-bad" data-notr>${esc(err)}</span>` : last ? `<span data-notr>${esc(last)}</span>` : ''}</div>`}
     <details${open ? ' open' : ''}><summary class="faint">Log</summary><div class="logbox" style="height:200px">${lines.map(l => `<div class="ln ${/ERROR|FAILED/.test(l) ? 'err' : /DONE|best| ok:/.test(l) ? 'ok' : ''}">${esc(l)}</div>`).join('')}</div></details></div>`;
+  if (html === box._h && box.firstElementChild) return;
+  box.innerHTML = html; box._h = html;
   const lb = $('.logbox', box); if (lb && stick) lb.scrollTop = lb.scrollHeight;
   const cb = $('[data-cancel]', box);
   if (cb) cb.onclick = async () => { cb.disabled = true; try { await api('/jobs/cancel', { ID: job }); toast('Benchmark cancelled — cleaning up'); } catch (e) { alertModal('Cancel', e.message); cb.disabled = false; } };
