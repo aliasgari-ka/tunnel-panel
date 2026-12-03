@@ -62,9 +62,10 @@ var dcSem = make(chan struct{}, 2)
 
 // dcState is the finder's cache (under App.healthMu).
 type dcState struct {
-	cache map[string]*DownCause // "tunnel id|method|family"
-	busy  map[string]bool
-	tried map[string]time.Time
+	carrier map[string]*pcState   // Premium carrier switches per path (premiumcarrier.go)
+	cache   map[string]*DownCause // "tunnel id|method|family"
+	busy    map[string]bool
+	tried   map[string]time.Time
 }
 
 // ---- facts ----
@@ -1089,11 +1090,11 @@ func dcProtoFilter(in *dcInput, core, coreFa string, extra []string) *dcResult {
 	via := strings.Join(in.UpVia, ", ")
 	ev = append([]string{"working on the same route now: " + via}, ev...)
 	return &dcResult{side: "route", code: "proto_filter",
-		en: fmt.Sprintf("not possible on this route: it lets only GRE/ESP through (%s works on it), while ping, TCP and UDP between the two servers are dropped — the %s needs TCP or UDP, so it can't work here; the path itself isn't broken", via, core),
-		fa: fmt.Sprintf("روی این مسیر شدنی نیست: این مسیر فقط GRE/ESP را رد می‌کند (%s رویش کار می‌کند)، ولی پینگ و TCP و UDP بین دو سرور دور ریخته می‌شود — %s به TCP یا UDP نیاز دارد و اینجا کار نمی‌کند؛ خود مسیر خراب نیست", via, coreFa),
-		act: "remove this path from the tunnel (⋯ → 🗑 Remove path) — the panel no longer restarts it. What works on this route: Plain GRE and IPsec static-key (ESP); reverse, TCP and UDP methods only with a foreign server on another provider",
+		en:    fmt.Sprintf("not possible on this route: it lets only GRE/ESP through (%s works on it), while ping, TCP and UDP between the two servers are dropped — the %s needs TCP or UDP, so it can't work here; the path itself isn't broken", via, core),
+		fa:    fmt.Sprintf("روی این مسیر شدنی نیست: این مسیر فقط GRE/ESP را رد می‌کند (%s رویش کار می‌کند)، ولی پینگ و TCP و UDP بین دو سرور دور ریخته می‌شود — %s به TCP یا UDP نیاز دارد و اینجا کار نمی‌کند؛ خود مسیر خراب نیست", via, coreFa),
+		act:   "remove this path from the tunnel (⋯ → 🗑 Remove path) — the panel no longer restarts it. What works on this route: Plain GRE and IPsec static-key (ESP); reverse, TCP and UDP methods only with a foreign server on another provider",
 		actFa: "این مسیر را از تانل حذف کنید (⋯ ← 🗑 حذف مسیر) — پنل دیگر ری‌استارتش نمی‌کند. روی این مسیر فقط GRE ساده و IPsec کلید ثابت (ESP) کار می‌کند؛ روش‌های معکوس، TCP و UDP فقط با سرور خارج روی ارائه‌دهنده‌ی دیگر",
-		ev: append(ev, extra...)}
+		ev:    append(ev, extra...)}
 }
 
 // dcUpVia: the labels of tunnel id's working GRE/ESP paths of family fam (switcher's view),
@@ -1168,15 +1169,19 @@ func (a *App) dcFind(ctx context.Context, t *Tunnel, p HSPath, downAt int64) (*D
 	}
 	in := &dcInput{Method: p.Method, Family: p.Family, Title: m.Title, L3: l3, Proto: dcProto(p.Method),
 		ProbePort: probe, DownAt: downAt, Now: time.Now(),
-		IfaceKnown: inList([]string{"gre", "ipsec6", "direct6", "espsk", "wg", "golden", "bp_l3"}, p.Method),
+		IfaceKnown: inList([]string{"gre", "ipsec6", "direct6", "espsk", "wg", "golden", "bp_l3", "premium"}, p.Method),
 		IR:         newDCSide("Iran server", "سرور ایران", srv.Name, d.KHPub),
 		KH:         newDCSide("foreign server", "سرور خارج", fname, d.IRPub)}
 	in.Internal = [2]int{hsInternal(p, 0), hsInternal(p, 19)}
 	iface, inner := "", ""
 	if l3 {
 		in.Proto = dcProto(p.Method)
+		if p.Method == "premium" { // its packets are its IPX carrier's, on its own interface (bhpN)
+			get, _ := resolveOptions(m, pt.Options[m.ID])
+			in.Proto = strings.ToUpper(get("profile")) + " (IPX carrier)"
+		}
 		if in.IfaceKnown {
-			iface = d.Iface
+			iface = l3Iface(m, pt)
 		}
 		inner = d.KHv4
 	} else {
@@ -1327,6 +1332,7 @@ func (a *App) dcRun(t *Tunnel, p HSPath, downAt int64) {
 	a.healthMu.Lock()
 	a.dc.cache[id] = c
 	a.healthMu.Unlock()
+	a.premiumCarrierFix(t, p, c)
 }
 
 // dcForget drops a path's cause (after a restart: the next read looks again).
