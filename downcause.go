@@ -341,7 +341,7 @@ type dcPat struct {
 
 // dcPatterns, most specific first. Samples from the live cores are in downcause_test.go.
 var dcPatterns = []dcPat{
-	{Code: "port_in_use", Strong: true, Re: regexp.MustCompile(`(?i)address already in use|bind: address in use|EADDRINUSE|something else is listening`),
+	{Code: "port_in_use", Strong: true, Re: regexp.MustCompile(`(?i)address already in use|bind: address in use|EADDRINUSE|something else( on this server)? is (already )?listening`),
 		En: "its port is already taken by another program (address already in use)", Fa: "پورتش را برنامه‌ی دیگری گرفته است (address already in use)"},
 	{Code: "pck_owner", Strong: true, Re: regexp.MustCompile(`(?i)pck: another process may still own`),
 		En: "a BackPack v1 PCK path runs on this server, and v2 PCK won't start beside it (remove one of the two)", Fa: "یک مسیر PCK نسخه‌ی ۱ بک‌پک روی این سرور اجراست و PCK نسخه‌ی ۲ کنارش شروع نمی‌شود (یکی از این دو را بردارید)"},

@@ -61,7 +61,7 @@ func TestBackpackMultiBuild(t *testing.T) {
 func TestBackpackPckFECBuild(t *testing.T) {
 	tn := &Tunnel{ID: "t9", Name: "nl", ServerID: "ir", ForeignID: "kh", Family: "v4", Ports: "3525", Index: 9}
 	s, c := bpMultiConfs(t, methodBackpackPckFEC, tn)
-	kcp := []string{`transport = "pck"`, "kcp_datashards = 10", "kcp_parityshards = 4", "kcp_nodelay = 1", "kcp_interval = 10",
+	kcp := []string{`transport = "pck"`, "kcp_datashards = 10", "kcp_parityshards = 4", "kcp_nodelay = 1", "kcp_interval = 20",
 		"kcp_resend = 2", "kcp_nocongestion = 1", "kcp_acknodelay = true", "kcp_sndwnd = 1024", "kcp_rcvwnd = 1024", "kcp_mtu = 1350"}
 	mustHave(t, "Iran", s, append(kcp, "mux_con = 7", `ports = ["3525", "`)...)
 	mustHave(t, "foreign", c, append(kcp, "connection_pool = 3")...)

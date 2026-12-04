@@ -59,6 +59,7 @@ func TestTunnelPortNotOwnUsersPort(t *testing.T) {
 func TestBackpackLinesAndPlusPort(t *testing.T) {
 	for line, code := range map[string]string{
 		"tunnel port 0.0.0.0:41000: something else is listening":          "port_in_use",
+		"forwarded port :47852: something else on THIS server is already listening there.": "port_in_use",
 		"pck: another process may still own this tunnel's firewall rules": "pck_owner",
 		"13-Nov 00:46:53 [ERROR] failed to receive control channel response: failed to read message length from net.Conn: timeout": "dial_timeout",
 	} {
