@@ -808,8 +808,16 @@ type igExPlaceT struct {
 	// Captcha: the browser landed on Google's "unusual traffic" page (google.com/sorry). The
 	// keyless reading may still be a plain 200 there, while users get the captcha.
 	Captcha bool
-	At      time.Time
+	// Conf: a bad reading (Refused / Silent / Captcha) a second probe agreed with. Only a
+	// confirmed one is reused: the next check after a bad reading asks the browser again, or one
+	// probe that hit a passing error page made both of igExBadTimes' readings bad and moved Google
+	// off a working exit (2026-12-04 bug hunt).
+	Conf bool
+	At   time.Time
 }
+
+// igExPlaceNeg: a reading that makes the verdict bad.
+func (c igExPlaceT) neg() bool { return c.Refused || c.Silent || c.Captcha }
 
 // igExPlaceTrust: "no place" counts as a refusal only while a place was seen on some exit this
 // recently - the proof that the app prints places these hours.
@@ -833,7 +841,9 @@ func (a *App) igExPlace(ctx context.Context, srv *Server, r *igExRead, fresh boo
 	igExPlaceMem.Lock()
 	c, ok := igExPlaceMem.m[srv.ID]
 	igExPlaceMem.Unlock()
-	if !ok || fresh || c.Route != r.Route || c.Exit != r.Exit || time.Since(c.At) > igExPlaceEvery {
+	same := ok && c.Route == r.Route && c.Exit == r.Exit
+	if !same || fresh || (c.neg() && !c.Conf) || time.Since(c.At) > igExPlaceEvery {
+		prev := c
 		igExPlaceMem.busy.Lock()
 		pctx, cancel := context.WithTimeout(ctx, 70*time.Second)
 		v, p, err := igExPlaceProbe(pctx, fmt.Sprintf("socks5://%s:%d", srv.IPv4, gemRelayPort))
@@ -846,6 +856,8 @@ func (a *App) igExPlace(ctx context.Context, srv *Server, r *igExRead, fresh boo
 			c.Refused = c.Place == "" && v == "refused" && gemVerdict(p) == "refused"
 			// the app itself, open, input box there, and no place after the probe's wait
 			c.Silent = c.Place == "" && v == "refused" && !c.Refused && p.Input && strings.HasPrefix(p.URL, gemURL)
+			// the same exit read bad twice in a row (a fresh probe of a new exit starts over)
+			c.Conf = c.neg() && same && !fresh && prev.neg()
 		}
 		igExPlaceMem.Lock()
 		igExPlaceMem.m[srv.ID] = c
@@ -1218,8 +1230,10 @@ type igExCand struct {
 // igExRelayCands: the donor exits for srv in the order they are tried - the donors of srv's own
 // country first, then Europe, then the rest; per donor its own IP, then its users' route (left
 // out when the donor's own route for svc is a relay, or its routes are not known, or - for a
-// service marked "WARP refuses signed-in users" here (marked) - when the donor's route for it is
-// a WARP: through that relay the users would leave on the donor's WARP).
+// service marked "WARP refuses signed-in users" here (marked) - always: the donor's route can
+// move to a WARP at any later check of the donor (it is not marked), and from then on the users
+// would leave on the donor's WARP while every reading here passes, since only signed-in users
+// see that refusal (2026-12-04 bug hunt). Its own IP never moves.
 func igExRelayCands(srv *Server, donors []*Server, infs map[string]map[string]string, svc string, marked bool) []igExCand {
 	rank := func(x *Server) int {
 		switch {
@@ -1242,7 +1256,7 @@ func igExRelayCands(srv *Server, donors []*Server, infs map[string]map[string]st
 		out = append(out, igExCand{d, gemRelayPort + 1})
 		dinf := infs[d.ID]
 		route := dinf[strings.ToLower(svc)]
-		if route == "" || route == "off" || (marked && igIsWarp(route)) {
+		if route == "" || route == "off" || marked {
 			continue
 		}
 		if n, err := strconv.Atoi(strings.TrimPrefix(route, "proxy")); err == nil && strings.HasPrefix(route, "proxy") {

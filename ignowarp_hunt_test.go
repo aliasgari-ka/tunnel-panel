@@ -89,8 +89,9 @@ func TestIgExRelayCandsMarked(t *testing.T) {
 	if p := port(got, "fi"); len(p) != 1 || p[0] != gemRelayPort+1 {
 		t.Errorf("marked: fi offers %v, want its own IP only", p)
 	}
-	if p := port(got, "de"); len(p) != 2 {
-		t.Errorf("marked: de offers %v, want both", p)
+	// a donor whose route is no WARP now may move to one later: its own IP only as well
+	if p := port(got, "de"); len(p) != 1 || p[0] != gemRelayPort+1 {
+		t.Errorf("marked: de offers %v, want its own IP only", p)
 	}
 	if p := port(igExRelayCands(us, []*Server{fi}, infs, "GOOGLE", false), "fi"); len(p) != 2 {
 		t.Errorf("unmarked: fi offers %v, want both", p)

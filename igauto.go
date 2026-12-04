@@ -1061,6 +1061,24 @@ func (s *Server2) igAutoLogGet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, out)
 }
 
+// igAutoKeep: does the record hold a person's choice (a pin, the WARP mark, repair turned off)?
+func igAutoKeep(s *IgAutoSvc) bool {
+	return s != nil && (s.Pin != "" || s.NoWarp || s.Off)
+}
+
+// igAutoFresh: a service's record for a server (re)added to IG Routing. Taking a server off the
+// page keeps its records; adding it back used to reset every one to Auto, dropping a hand pin and
+// the "WARP refuses signed-in users" mark (2026-12-04 bug hunt: xe108's Google, pinned to proxy5 and
+// marked, would have been free for the ladder - WARP included - minutes after a re-add). The
+// person's choices stay; what the panel itself had moved starts over.
+func igAutoFresh(old IgAutoSvc) IgAutoSvc {
+	n := IgAutoSvc{Auto: true, Off: old.Off, NoWarp: old.NoWarp, Via: old.Via}
+	if old.Pin != "" {
+		n.Pin, n.Want = old.Pin, old.Pin
+	}
+	return n
+}
+
 // igAutoStart: a server just added to IG Routing gets every service on Auto (Instagram, Google ·
 // Gemini, YouTube Music and each service that has an Auto) and its first checks at once on the
 // users' route, instead of at the next rounds of the loops. Nothing for a person to set.
@@ -1071,13 +1089,22 @@ func (a *App) igAutoStart(ctx context.Context, x *Server, out func(string)) {
 			keys = append(keys, k)
 		}
 	}
+	kept := 0
 	for _, k := range keys {
 		a.igAutoPut(x.ID, k, func(s *IgAutoSvc) {
-			*s = IgAutoSvc{Auto: true}
+			if igAutoKeep(s) {
+				kept++
+			}
+			*s = igAutoFresh(*s)
 		})
 	}
-	a.igAutoLog(x, "SVC", "info", "new server: every service on Auto")
-	out("-> every service on Auto; checking Instagram, Gemini and YouTube Music on the users' route now")
+	if kept > 0 {
+		a.igAutoLog(x, "SVC", "info", "added again: the person's pins and marks kept, the rest on Auto")
+		out("-> added again: its pins and marks are kept, every other service on Auto; checking Instagram, Gemini and YouTube Music on the users' route now")
+	} else {
+		a.igAutoLog(x, "SVC", "info", "new server: every service on Auto")
+		out("-> every service on Auto; checking Instagram, Gemini and YouTube Music on the users' route now")
+	}
 	for i := 0; i < 3 && ctx.Err() == nil && a.igAutoCheck(ctx, x); i++ {
 		time.Sleep(igAutoTick)
 	}

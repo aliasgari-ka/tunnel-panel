@@ -101,7 +101,7 @@ func gemAcctCause(risk string, ncookies int, dom, cut string) string {
 		why = append(why, "the browser profile was emptied (no Google cookies at all): the profile was wiped or recreated")
 	}
 	if dom != "" && !gemDomIs(dom, "de") {
-		why = append(why, "Google places the account's exit "+gemHomeHost()+" in ."+dom+" now (it was .de)")
+		why = append(why, "Google places the account's exit ("+gemHomeDesc()+") in ."+dom+" now (it was .de)")
 	}
 	if len(why) == 0 {
 		return "Google ended the session itself (its session cookies were cleared, the rest of the profile is intact); no route change, profile wipe or exit move was seen (the network watcher was not connected, so the answer that did it is unknown)"
@@ -165,7 +165,7 @@ func (g *gemAcctT) note(state, cause string, err error, now time.Time) string {
 func (g *gemAcctT) snapshot() map[string]any {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return map[string]any{"state": g.State, "since": g.Since, "checked": g.Checked, "err": g.Err, "exit": gemHomeDesc(), "cause": g.Cause, "watch": gemWatchState()}
+	return map[string]any{"state": g.State, "since": g.Since, "checked": g.Checked, "err": g.Err, "exit": gemHomeDesc(), "cause": g.Cause, "watch": gemWatchState(), "home": gemHomeCC.snapshot()}
 }
 
 const gemAcctTick = 10 * time.Minute
@@ -189,6 +189,15 @@ func (a *App) gemAcctLoop() {
 		cancel()
 		if msg := gemAcct.note(st, a.gemAcctWhy(st, n, err), err, time.Now()); msg != "" {
 			a.push(msg)
+		}
+		// where Google places the account's exit (keyless, once an hour, gemhomecc.go)
+		if now := time.Now(); gemHomeCC.due(now) {
+			hctx, hcancel := context.WithTimeout(context.Background(), 45*time.Second)
+			cc := gemHomeCCRead(hctx)
+			hcancel()
+			if msg := gemHomeCC.note(cc, gemHomeDesc(), time.Now()); msg != "" {
+				a.push(msg)
+			}
 		}
 	}
 }
