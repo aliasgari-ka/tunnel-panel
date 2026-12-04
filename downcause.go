@@ -631,12 +631,9 @@ func dcClassify(in *dcInput) *dcResult {
 			fmt.Sprintf("%s: سرور پروب سوییچر روی پورت %d گوش نمی‌دهد — بررسی همه‌ی مسیرها به همین دلیل رد می‌شود، نه به خاطر خود مسیر", in.KH.nameFa(), in.ProbePort),
 			"re-apply the tunnel (it reinstalls the probe server)", "تانل را دوباره اعمال کنید (سرور پروب را دوباره نصب می‌کند)", false)
 	}
-	if in.IR.Fwd == 0 {
-		return res("iran", "fwd_down",
-			fmt.Sprintf("%s: the path doesn't listen on its check port %d — the %s runs without its port forwards", in.IR.name(), in.FwdPort, core),
-			fmt.Sprintf("%s: مسیر روی پورت بررسی‌اش (%d) گوش نمی‌دهد — %s بدون فورواردهایش اجرا می‌شود", in.IR.nameFa(), in.FwdPort, coreFa),
-			actRestartEn, actRestartFa, true)
-	}
+	// (a missing check port is named after step 3: a reverse core such as BackPack opens its
+	// forwards only once the other server's core has connected, so on a route that drops
+	// that connection "no forwards" is the result, and a restart of the core cures nothing)
 
 	// 3. the connection between the cores
 	isLocal := func(a string) bool {
@@ -758,6 +755,12 @@ func dcClassify(in *dcInput) *dcResult {
 				fmt.Sprintf("%s: اتصال‌های %s به %s سمت خودش باز است، ولی %s هیچ‌کدام را نمی‌بیند — چیزی در مسیر (پراکسی شفاف یا NAT) آن‌ها را می‌گیرد", cli.nameFa(), coreFa, targetFa, lis.WhereFa),
 				actRouteEn, actRouteFa, false, ev...)
 		}
+	}
+	if in.IR.Fwd == 0 {
+		return res("iran", "fwd_down",
+			fmt.Sprintf("%s: the path doesn't listen on its check port %d — the %s runs without its port forwards", in.IR.name(), in.FwdPort, core),
+			fmt.Sprintf("%s: مسیر روی پورت بررسی‌اش (%d) گوش نمی‌دهد — %s بدون فورواردهایش اجرا می‌شود", in.IR.nameFa(), in.FwdPort, coreFa),
+			actRestartEn, actRestartFa, true)
 	}
 
 	// 4. L3 paths: the interface, packets sent and received, the inner address

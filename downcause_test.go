@@ -438,3 +438,14 @@ func TestDownCauseNoRouteOtherPathUp(t *testing.T) {
 	in.IR.Inner = 100
 	dcCheck(t, in, "l3_loss", "route", "the route loses most of this tunnel's")
 }
+
+// A BackPack reverse core opens the users' forwards only after the foreign core connects
+// (checked on v1.8.5: stealth, tcpmux and pck). On a route that drops that connection Iran
+// has no check port; that was named "runs without its port forwards" and restarted.
+func TestDownCauseReverseNoClient(t *testing.T) {
+	in := dcSides(dcActive+"FWD 0\nST LISTEN *:40336 *:*\n", dcActive+"PROBE 1\nST SYN-SENT 198.51.100.20:51234 192.0.2.10:40336\nR 40336 124 4001\n")
+	in.Method, in.Title = "bp_reverse", "BackPack reverse"
+	if c := dcCheck(t, in, "blocked", "route"); c.Restart {
+		t.Error("a restart can't open a route that drops the foreign core's connection")
+	}
+}
