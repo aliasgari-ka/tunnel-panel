@@ -2306,7 +2306,7 @@ func validateOptions(opts map[string]map[string]string) error {
 			case "number":
 				if v != "" {
 					n, err := strconv.Atoi(v)
-					if err != nil || n < 0 || n > 65535 {
+					if err != nil || n < 0 || n > 65535 || strings.Trim(v, "0123456789") != "" {
 						return fmt.Errorf("%s: %s must be a number", m.Title, f.Label)
 					}
 					if n == 0 && strings.Contains(k, "port") {

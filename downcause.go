@@ -341,8 +341,10 @@ type dcPat struct {
 
 // dcPatterns, most specific first. Samples from the live cores are in downcause_test.go.
 var dcPatterns = []dcPat{
-	{Code: "port_in_use", Strong: true, Re: regexp.MustCompile(`(?i)address already in use|bind: address in use|EADDRINUSE`),
+	{Code: "port_in_use", Strong: true, Re: regexp.MustCompile(`(?i)address already in use|bind: address in use|EADDRINUSE|something else is listening`),
 		En: "its port is already taken by another program (address already in use)", Fa: "پورتش را برنامه‌ی دیگری گرفته است (address already in use)"},
+	{Code: "pck_owner", Strong: true, Re: regexp.MustCompile(`(?i)pck: another process may still own`),
+		En: "a BackPack v1 PCK path runs on this server, and v2 PCK won't start beside it (remove one of the two)", Fa: "یک مسیر PCK نسخه‌ی ۱ بک‌پک روی این سرور اجراست و PCK نسخه‌ی ۲ کنارش شروع نمی‌شود (یکی از این دو را بردارید)"},
 	// the vendor's licence service failing is not this server's licence (premiumLicenseServerDown
 	// says the same at apply); "status is unknown" and "issue" are bad verdicts at apply
 	// (premiumLicenseBad) and had no cause here
@@ -378,7 +380,7 @@ var dcPatterns = []dcPat{
 		En: "the route drops most of its raw TCP frames", Fa: "مسیر بیشتر بسته‌های TCP خامش را دور می‌ریزد"},
 	{Code: "heartbeat", Re: regexp.MustCompile(`(?i)heartbeat timeout`),
 		En: "the cores on the two servers stopped hearing each other (heartbeat timeout)", Fa: "هسته‌های دو سرور دیگر صدای هم را نمی‌شنوند (heartbeat timeout)"},
-	{Code: "dial_timeout", Re: regexp.MustCompile(`(?i)i/o timeout|dial \w+ [^ ]+: (connect: )?(connection )?timed out|connection timed out|context deadline exceeded`),
+	{Code: "dial_timeout", Re: regexp.MustCompile(`(?i)i/o timeout|control channel[^:]*: .*: timeout$|dial \w+ [^ ]+: (connect: )?(connection )?timed out|connection timed out|context deadline exceeded`),
 		En: "its connections to the other server time out", Fa: "اتصال‌هایش به سرور دیگر تایم‌اوت می‌شود"},
 	{Code: "refused", Re: regexp.MustCompile(`(?i)connection refused`),
 		En: "the other server refuses its connections", Fa: "سرور دیگر اتصال‌هایش را رد می‌کند"},

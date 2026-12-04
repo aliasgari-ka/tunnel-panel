@@ -829,8 +829,9 @@ func (a *App) benchOne(ctx context.Context, j *Job, bt *Tunnel, m *Method, irHos
 			}
 		}
 	}
-	if w := time.Duration(m.Warmup)*time.Second - time.Since(deployed); w > 0 {
-		j.log("   %s needs %d s after its start before its traffic counts — waiting %.0f s more", m.Title, m.Warmup, w.Seconds())
+	if wu := methodWarmup(m, bt); time.Duration(wu)*time.Second-time.Since(deployed) > 0 {
+		w := time.Duration(wu)*time.Second - time.Since(deployed)
+		j.log("   %s needs %d s after its start before its traffic counts — waiting %.0f s more", m.Title, wu, w.Seconds())
 		select {
 		case <-ctx.Done():
 		case <-time.After(w):

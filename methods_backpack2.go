@@ -114,7 +114,7 @@ var methodBackpack2Reverse = &Method{
 	ID:       "bp2_reverse",
 	OptIn:    true,
 	Title:    "BackPack v2 reverse",
-	Desc:     "BackPack v2.0.0 reverse tunnel (its own binary, beside v1). Both ends prove the token (v1 sent it as it is on the plain transports), a larger pool on tcp/ws, and kcp / pck / xdi no longer fill the path's queue. Iran listens, foreign dials.",
+	Desc:     "BackPack v2.0.0 reverse tunnel (its own binary, beside v1). Both ends prove the token (v1 sent it as it is on the plain transports), and kcp / pck / xdi no longer fill the path's queue. Iran listens, foreign dials.",
 	Families: []string{"v4", "v6"},
 	Encrypt:  "stealth/TLS/token",
 	Fields: []Field{
@@ -149,6 +149,17 @@ var methodBackpack2RPck = &Method{
 	Build: func(c *buildCtx) (ir, kh SidePlan, err error) {
 		return bp2ReverseBuild(c, "pck")
 	},
+}
+
+// methodWarmup is m's warm-up on t. BackPack v2 reverse with the pck transport is the same
+// tunnel as "v2 reverse TCP + PCK" and needs the same wait; it used to get none.
+func methodWarmup(m *Method, t *Tunnel) int {
+	if m.ID == "bp2_reverse" && t != nil {
+		if get, _ := resolveOptions(m, t.Options[m.ID]); get("transport") == "pck" {
+			return methodBackpack2RPck.Warmup
+		}
+	}
+	return m.Warmup
 }
 
 // bp2TunnelPort is the Iran tunnel port of a v2 reverse tunnel. pck gets the slot's second

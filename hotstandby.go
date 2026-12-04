@@ -1753,12 +1753,12 @@ func (a *App) hsAddJob(t *Tunnel, mid, fam string, standby bool) (*Job, error) {
 			j.finish("ok")
 			return
 		}
-		if m := methodByID[mid]; m != nil && m.Warmup > 0 {
+		if m := methodByID[mid]; m != nil && methodWarmup(m, t) > 0 {
 			// a path that takes users in its first seconds would hang their connections
-			j.log("%s needs %d s after its start before it carries traffic well — waiting before the users move", p.label(), m.Warmup)
+			j.log("%s needs %d s after its start before it carries traffic well — waiting before the users move", p.label(), methodWarmup(m, t))
 			select {
 			case <-ctx.Done():
-			case <-time.After(time.Duration(m.Warmup) * time.Second):
+			case <-time.After(time.Duration(methodWarmup(m, t)) * time.Second):
 			}
 		}
 		msg, err := a.hsPinTo(ctx, t, mid+"|"+fam)
