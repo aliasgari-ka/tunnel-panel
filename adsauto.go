@@ -2,10 +2,11 @@ package main
 
 // Ad blocking by default (dnsads.go does the work on a server's resolver).
 //
-// 2026-12-05: after a day on usa-kharej and xe107 (YouTube, Gemini and Instagram fine, DNS answers in
-// under 10 ms, unbound ~95 MB), ad blocking becomes the default: on for every server added to IG
-// Routing from now on, and for every other server from adsAllFrom, the night of 2026-12-07 Tehran.
-// Server.AdBlock keeps a hand choice from the Routes tab: "on", "off", or "" = the default.
+// 2026-12-05: ad blocking was to become the default (new servers, and all from the night of
+// 2026-12-07). Withdrawn the same night: on usa-kharej signed-in Gemini said "not supported in your
+// country" for every account while the list refused Google's own ogads-pa.clients6.google.com and
+// www.googletagmanager.com, and came back once ad blocking was off. The default is OFF: only a hand
+// "on" from the Routes tab blocks ads. Server.AdBlock: "on", "off", or "" = the default (off).
 //
 // adsLoop makes each machine's resolver match: a default "on" is applied at night only (unbound
 // restarts once: a few seconds without DNS), a hand change at once by the API. A hand "off" is
@@ -19,7 +20,8 @@ import (
 	"time"
 )
 
-var adsAllFrom = time.Date(2026, 12, 7, 0, 0, 0, 0, wpTehran)
+// adsDefaultOn: the default for a server with no hand choice (off since 2026-12-05, see above).
+const adsDefaultOn = false
 
 const (
 	adsTick  = 30 * time.Minute
@@ -34,11 +36,11 @@ func adsWant(srv *Server, now time.Time) bool {
 	case "off":
 		return false
 	}
-	return !now.Before(adsAllFrom)
+	return adsDefaultOn
 }
 
 // adsNewChoice is the AdBlock of a server that has just been put on the IG Routing page: the
-// choice of the same machine's other entry when there is one, else on.
+// choice of the same machine's other entry when there is one, else the default ("" = off).
 func adsNewChoice(st *State, srv *Server) string {
 	if srv.AdBlock != "" {
 		return srv.AdBlock
@@ -48,7 +50,7 @@ func adsNewChoice(st *State, srv *Server) string {
 			return x.AdBlock
 		}
 	}
-	return "on"
+	return ""
 }
 
 // adsProbe prints "A <pin> <zones>": pin 1 = the panel's resolver pin, 3 = the owner put the old
@@ -116,7 +118,7 @@ type adsView struct {
 
 func adsViewOf(srv *Server, now time.Time) *adsView {
 	s := adsGet(srv.IPv4)
-	return &adsView{Set: srv.AdBlock, Want: adsWant(srv, now), N: s.N, From: adsAllFrom.Unix(), Why: s.Why}
+	return &adsView{Set: srv.AdBlock, Want: adsWant(srv, now), N: s.N, Why: s.Why}
 }
 
 // adsSetChoice stores a hand choice on every entry of the machine.

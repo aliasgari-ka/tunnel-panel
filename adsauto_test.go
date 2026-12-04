@@ -6,14 +6,14 @@ import (
 )
 
 func TestAdsWant(t *testing.T) {
-	before := adsAllFrom.Add(-time.Hour)
-	after := adsAllFrom.Add(time.Hour)
+	before := time.Date(2026, 12, 6, 12, 0, 0, 0, wpTehran)
+	after := time.Date(2026, 12, 8, 12, 0, 0, 0, wpTehran)
 	for _, c := range []struct {
 		set  string
 		now  time.Time
 		want bool
 	}{
-		{"", before, false}, {"", after, true},
+		{"", before, false}, {"", after, false}, // default off (2026-12-05)
 		{"on", before, true}, {"on", after, true},
 		{"off", before, false}, {"off", after, false},
 	} {
@@ -23,10 +23,10 @@ func TestAdsWant(t *testing.T) {
 	}
 }
 
-func TestAdsAllFromIsTwoDaysOn(t *testing.T) {
-	// the whole fleet follows the trial servers on the night of 2026-12-07, Tehran
-	if y, m, d := adsAllFrom.In(wpTehran).Date(); y != 2026 || m != 12 || d != 7 {
-		t.Fatalf("adsAllFrom = %v", adsAllFrom)
+func TestAdsDefaultOff(t *testing.T) {
+	// withdrawn 2026-12-05: the fleet is never turned on by default (signed-in Gemini broke)
+	if adsDefaultOn {
+		t.Fatal("ad blocking must be off by default")
 	}
 }
 
@@ -46,10 +46,10 @@ func TestAdsAction(t *testing.T) {
 	}{
 		{"default, before the date: nothing (trial servers keep theirs)", "", 1, 0, early, ""},
 		{"default, before the date, already on: kept", "", 1, 5000, early, ""},
-		{"default after the date waits for the night", "", 1, 0, day, "wait"},
-		{"default at night: on", "", 1, 0, night, "on"},
-		{"default, no pin yet: on (the pin comes first)", "", 0, 0, night, "on"},
-		{"default never undoes the owner's own DNS", "", 3, 0, night, "owner-off"},
+		{"default (off) by day: nothing", "", 1, 0, day, ""},
+		{"default (off) at night: nothing", "", 1, 0, night, ""},
+		{"default (off), no pin yet: nothing", "", 0, 0, night, ""},
+		{"default (off) with the owner's own DNS: nothing", "", 3, 0, night, ""},
 		{"hand on: at once, even by day", "on", 1, 0, day, "on"},
 		{"hand on over the owner's DNS", "on", 3, 0, day, "on"},
 		{"hand on, already on", "on", 1, 200000, day, ""},
@@ -71,8 +71,8 @@ func TestAdsNewChoice(t *testing.T) {
 	if got := adsNewChoice(st, b); got != "off" {
 		t.Errorf("second entry of a machine takes its choice: got %q", got)
 	}
-	if got := adsNewChoice(st, c); got != "on" {
-		t.Errorf("new server is on by default: got %q", got)
+	if got := adsNewChoice(st, c); got != "" {
+		t.Errorf("new server takes the default (off): got %q", got)
 	}
 	d := &Server{ID: "d", IPv4: "9.9.9.9", AdBlock: "off"}
 	if got := adsNewChoice(st, d); got != "off" {
