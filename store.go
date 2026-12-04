@@ -292,6 +292,9 @@ type State struct {
 	// IgAuto: IG Routing's automatic repair per server and service (igauto.go); IgAutoLog its history
 	IgAuto    map[string]map[string]*IgAutoSvc `json:"igAuto,omitempty"`
 	IgAutoLog []IgAutoEvent                    `json:"igAutoLog,omitempty"`
+	// IgPxList: each server's proxy list as last seen ("type,host,port" per proxy, in order):
+	// a proxy gone since is how a removal made outside the panel is noticed (igpinrenum.go)
+	IgPxList map[string][]string `json:"igPxList,omitempty"`
 	// WarpPool: each server's automatic WARP accounts (warppool.go)
 	WarpPool map[string]*WarpPool `json:"warpPool,omitempty"`
 	// IgSites: My sites (igsites.go) per server: related domain -> the site it was added with
