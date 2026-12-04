@@ -109,6 +109,17 @@ const GROUP_ICON = { 'Backhaul': '🚀', 'BackPack': '🎒', 'Kernel GRE / IPsec
 const groupOf = (m) => (m && m.group) || 'Other';
 const groupRank = (g) => { const i = GROUPS.indexOf(g); return i < 0 ? GROUPS.length : i; };
 const groupIcon = (m) => GROUP_ICON[groupOf(m)] || '🔧';
+// Methods that do the same job are one method with a choice of variant (Method.kin, see methodKins
+// in methods.go). Only the page groups them: each variant keeps its own id, path key and switch.
+const mLabel = (m) => m ? (m.variant ? m.kinTitle + ' · ' + m.variant : m.title) : '';
+const kinId = (m) => (m && (m.kin || m.id)) || '';
+// the kins of a list of methods, in the order of each kin's first method; variants in the kin's order
+function kinGroups(ms) {
+  const out = [], by = {};
+  ms.forEach(m => { const k = kinId(m); if (!by[k]) { by[k] = { kin: k, title: m.kinTitle || m.title, ms: [] }; out.push(by[k]); } by[k].ms.push(m); });
+  out.forEach(k => k.ms.sort((a, b) => (a.kinOrder || 0) - (b.kinOrder || 0)));
+  return out;
+}
 // <optgroup>s of methods, one per family; opt(m) renders one <option>
 function groupedOptions(ms, opt) {
   const by = {};
@@ -893,11 +904,20 @@ async function viewRoutes(w) {
     const score = (c) => c.b && c.b.x.ok ? c.b.pos : c.b && !c.b.x.skipped ? 500 : 900;
     cells.sort((a, b) => a.off - b.off || score(a) - score(b) || mTitle(a.mid).localeCompare(mTitle(b.mid)));
     const nOn = cells.filter(c => !c.off && !c.hand).length;
+    const putBack = (c) => c.hand && !c.off ? `<button type="button" class="btn sm" data-hsrestore="${esc(c.k)}" title="allow it again: it starts as a new standby path, the users stay where they are">put back</button>` : '';
+    const oneCell = (c) => `<div class="rx-p${c.off ? ' left' : ''}"><span class="rx-i faint">${c.off ? '–' : '○'}</span>
+        <span class="rx-pm"><span class="rx-pn"><bdi>${esc(mTitle(c.mid))}</bdi> ${famChip(c.f)}${notRecChip(c.mid, p.iran, p.foreign)}</span>${c.off ? '<span class="rx-pq faint">off on this route</span>' : c.hand ? '<span class="rx-pq rx-hand">✋ <span>removed by hand from this tunnel — it does not run although the route allows it</span></span>' : ''}</span>
+        <span class="rx-pb" title="the last benchmark">${benchTxt(c.b)}</span><span class="rx-pa">${putBack(c)}${sw(p, c.k, admin)}</span></div>`;
+    // methods that do the same job (a kin) are one row per family, a line per variant inside it
+    const kinCells = (cs) => { const out = [], by = {}; cs.forEach(c => { const m = STATE.methods.find(x => x.id === c.mid), k = kinId(m) + '|' + c.f; if (!by[k]) out.push(by[k] = []); by[k].push(c); }); return out; };
+    const kinCell = (g) => { const m0 = STATE.methods.find(x => x.id === g[0].mid), allOff = g.every(c => c.off);
+      return `<div class="rx-p rx-k${allOff ? ' left' : ''}"><span class="rx-i faint">${allOff ? '–' : '○'}</span>
+        <span class="rx-pm"><span class="rx-pn"><bdi>${esc(m0.kinTitle || m0.title)}</bdi> ${famChip(g[0].f)}${notRecChip(g[0].mid, p.iran, p.foreign)}</span>
+        <span class="rx-vs">${g.map(c => { const m = STATE.methods.find(x => x.id === c.mid);
+          return `<span class="rx-v${c.off ? ' left' : ''}"><span class="rx-vn"><bdi data-notr>${esc(m.variant)}</bdi>${c.off ? ' <small class="faint">off on this route</small>' : c.hand ? ' <small class="rx-hand" title="removed by hand from this tunnel — it does not run although the route allows it">✋ <span>removed by hand</span></small>' : ''}</span><span class="rx-pb" title="the last benchmark">${benchTxt(c.b)}</span><span class="rx-pa">${putBack(c)}${sw(p, c.k, admin)}</span></span>`; }).join('')}</span></span></div>`; };
     const famAge = fams.map(f => { const r = benchOf(p, f); return `<span>${famName(f)}</span>: ${r ? `<span>measured</span> <span>${ageTxt(r.at)}</span>` : '<span>not measured yet</span>'}`; }).join(' · ');
     const others = cells.length ? `<details class="rx-sec rx-more"${it.pairOnly ? ' open' : ''}><summary><b>${t && t.active ? '<span>Other methods</span>' : '<span>Methods on this route</span>'}</b> <span class="count">${cells.length}</span> <span class="faint">${nOn} <span>on</span></span><span class="rx-chev">▾</span></summary>
-      <div class="rx-paths">${cells.map(c => `<div class="rx-p${c.off ? ' left' : ''}"><span class="rx-i faint">${c.off ? '–' : '○'}</span>
-        <span class="rx-pm"><span class="rx-pn"><bdi>${esc(mTitle(c.mid))}</bdi> ${famChip(c.f)}${notRecChip(c.mid, p.iran, p.foreign)}</span>${c.off ? '<span class="rx-pq faint">off on this route</span>' : c.hand ? '<span class="rx-pq rx-hand">✋ <span>removed by hand from this tunnel — it does not run although the route allows it</span></span>' : ''}</span>
-        <span class="rx-pb" title="the last benchmark">${benchTxt(c.b)}</span><span class="rx-pa">${c.hand && !c.off ? `<button type="button" class="btn sm" data-hsrestore="${esc(c.k)}" title="allow it again: it starts as a new standby path, the users stay where they are">put back</button>` : ''}${sw(p, c.k, admin)}</span></div>`).join('')}</div>
+      <div class="rx-paths">${kinCells(cells).map(g => g.length > 1 ? kinCell(g) : oneCell(g[0])).join('')}</div>
       <div class="faint rt-leg">${famAge}</div></details>` : '';
 
     const notes = [];
@@ -2712,6 +2732,7 @@ function manageTunnel(t) {
     <div class="lbl">Connection method · address family</div>
     ${fams.length > 1 ? `<div class="seg" data-fams>${fams.map(f => `<button type="button" data-f="${f}">${famName(f)}${f === t.family && t.active ? ' · now' : ''}</button>`).join('')}</div>` : ''}
     <div class="method-row"><select data-method></select><button class="btn sm" data-opts>⚙ Options</button></div>
+    <div class="seg mg-vars" data-vars hidden></div>
     ${fams.length < 2 ? `<div class="faint" style="font-size:12px">Only ${famName(fams[0] || t.family)} is available on this route — ${famName((fams[0] || t.family) === 'v4' ? 'v6' : 'v4')} needs a public address on both servers (add it on the Servers page, or run Test connection to detect it).</div>` : ''}
     <div data-hsbox="${esc(t.id)}">${hsBox(t)}</div>
     <div class="mdesc" data-desc></div>
@@ -2729,9 +2750,28 @@ function manageTunnel(t) {
   const selEl = $('[data-method]', m), descEl = $('[data-desc]', m), warnEl = $('[data-warn]', m), optBox = $('[data-optbox]', m), applyBtn = $('[data-apply]', m);
   const pick = () => { const [mid, fam] = selEl.value.split('|'); return { mid, fam, x: STATE.methods.find(y => y.id === mid) }; };
   // the family switch fills the list with that family's methods (keeping the method when it exists there too)
+  const optTxt = (x, fam) => `${esc(mLabel(x))} · ${esc(x.encrypt)}${methodMissing(x, t) ? ' ⚠ core missing' : ''}${methodNotRec(x, t.serverId, t.foreignId) ? ' · ' + notRecTxt() : ''}${methodEmuWarn(x, t) ? ' ' + L('⚠ emulated on ARM', '⚠ شبیه‌سازی روی ARM') : ''}${x.id === t.active && fam === t.family ? ' ✓ running' : ''}`;
+  // one option per kin (methods that do the same job), holding the variant chosen in it; the
+  // variant buttons under the list switch it
   const fill = (fam, want) => {
-    selEl.innerHTML = groupedOptions(choices.filter(c => c.fam === fam).map(c => c.m), x => { const v = `${x.id}|${fam}`; return `<option value="${v}"${x.id === want ? ' selected' : ''}>${esc(x.title)} · ${esc(x.encrypt)}${methodMissing(x, t) ? ' ⚠ core missing' : ''}${methodNotRec(x, t.serverId, t.foreignId) ? ' · ' + notRecTxt() : ''}${methodEmuWarn(x, t) ? ' ' + L('⚠ emulated on ARM', '⚠ شبیه‌سازی روی ARM') : ''}${x.id === t.active && fam === t.family ? ' ✓ running' : ''}</option>`; });
+    const kins = kinGroups(choices.filter(c => c.fam === fam).map(c => c.m));
+    const one = (k) => k.ms.find(x => x.id === want) || k.ms.find(x => x.id === t.active && fam === t.family) || k.ms.find(x => x.id === t.selected) || k.ms[0];
+    selEl.innerHTML = groupedOptions(kins.map(one), x => `<option value="${x.id}|${fam}"${x.id === want ? ' selected' : ''}>${optTxt(x, fam)}</option>`);
     $$('[data-fams] button', m).forEach(b => b.classList.toggle('on', b.dataset.f === fam));
+  };
+  const varsEl = $('[data-vars]', m);
+  const paintVars = () => {
+    const { fam, x } = pick();
+    const k = x ? kinGroups(choices.filter(c => c.fam === fam).map(c => c.m)).find(g => g.kin === kinId(x)) : null;
+    varsEl.hidden = !k || k.ms.length < 2;
+    if (varsEl.hidden) { varsEl.innerHTML = ''; return; }
+    varsEl.innerHTML = k.ms.map(v => `<button type="button" data-var="${esc(v.id)}" class="${v.id === x.id ? 'on' : ''}" title="${esc(v.title)}"><bdi data-notr>${esc(v.variant)}</bdi>${v.id === t.active && fam === t.family ? ' ✓' : ''}</button>`).join('');
+    $$('[data-var]', varsEl).forEach(b => b.onclick = () => {
+      const v = STATE.methods.find(y => y.id === b.dataset.var), o = selEl.options[selEl.selectedIndex];
+      if (!v || !o || v.id === x.id) return;
+      o.value = `${v.id}|${fam}`; o.innerHTML = optTxt(v, fam); selEl.value = o.value;
+      selEl.onchange();
+    });
   };
   fill(sel.split('|')[1] || t.family, sel.split('|')[0]);
   $$('[data-fams] button', m).forEach(b => b.onclick = () => { fill(b.dataset.f, pick().mid); optBox.hidden = true; refresh(); });
@@ -2740,6 +2780,7 @@ function manageTunnel(t) {
   { const hb = $('[data-hsbox]', m); if (hb) hb.dataset.was = hsBox(t); }
   const refresh = () => {
     const { mid, fam, x } = pick(); descEl.textContent = x ? x.desc : '';
+    paintVars();
     const miss = methodMissing(x, t), emu = methodEmuWarn(x, t);
     const nr = emu ? '' : methodNotRec(x, t.serverId, t.foreignId); // the emulator note says it already
     warnEl.hidden = !miss && !emu && !nr;
@@ -3039,15 +3080,25 @@ function tunnelModal(t) {
     // each method's newest result: the newest run's, else (a run of only some methods) an earlier run's
     const last = (id) => { for (const r of runs) { const x = (r.results || []).find(y => y.method === id && !y.skipped); if (x) return { x, at: x.at || r.at, own: r === run && (!x.at || (r.start ? x.at >= r.start : !runs[1] || x.at > runs[1].at)) }; } return null; };
     const got = ms.map(x => ({ m: x, r: last(x.id) }));
-    const ranked = got.filter(g => g.r && g.r.x.ok).sort((a, b) => (b.r.x.score || 0) - (a.r.x.score || 0));
-    const failed = got.filter(g => g.r && !g.r.x.ok), never = got.filter(g => !g.r);
+    // one row per kin (methods that do the same job): its variants are the ticks in it, its place
+    // the best variant's; a kin where something failed and nothing worked is with the failures
+    const score = (g) => g.r.x.score || 0;
+    const kins = kinGroups(ms).map(k => { const gs = k.ms.map(x => got.find(g => g.m === x)); return { k, gs, best: gs.filter(g => g.r && g.r.x.ok).sort((a, b) => score(b) - score(a))[0], bad: gs.find(g => g.r && !g.r.x.ok) }; });
+    const ranked = kins.filter(k => k.best).sort((a, b) => score(b.best) - score(a.best));
+    const failed = kins.filter(k => !k.best && k.bad), never = kins.filter(k => !k.best && !k.bad);
     const box = (m) => `<input type="checkbox" data-path="${esc(m.id)}|${f}"${off.includes(m.id + '|' + f) ? '' : ' checked'}>`;
-    const name = (m) => `<span class="mp-n"><bdi data-notr>${esc(m.title)}</bdi>${head ? '' : ` <small class="faint">${famName(f)}</small>`}</span>`;
+    const name = (title) => `<span class="mp-n"><bdi data-notr>${esc(title)}</bdi>${head ? '' : ` <small class="faint">${famName(f)}</small>`}</span>`;
     const older = (g) => !g.r.own ? `<small class="bn-old" title="the newest run didn't measure it: its result is from an earlier run">measured ${bnAge(g.r.at)}</small>` : '';
+    const errTxt = (g) => `<span class="bn-bad" title="${esc(g.r.x.error || 'failed')}">${esc(shortErr(g.r.x.error))}</span>`;
+    // a kin's variants, one tick each with its own result
+    const vars = (kk) => `<span class="mp-vs">${kk.gs.map(g => `<label class="mp-c${g.r && !g.r.x.ok ? ' mp-cx' : ''}" title="${esc(g.m.title + (g.r && !g.r.x.ok ? ' — ' + (g.r.x.error || 'failed') : ''))}">${box(g.m)}<bdi data-notr>${esc(g.m.variant)}</bdi>${g.r ? (g.r.x.ok ? ` <small dir="ltr" data-notr>↓${bnMb(g.r.x.downMbps || 0)}</small>` : ' <small class="bn-bad">✕</small>') : ''}</label>`).join('')}</span>`;
+    const row = (kk, cls, rk, v) => kk.gs.length === 1
+      ? `<label class="mp-r${cls}">${box(kk.gs[0].m)}${rk}${name(kk.gs[0].m.title)}${v}</label>`
+      : `<div class="mp-r mp-k${cls}">${rk}${name(kk.k.title)}${v}${vars(kk)}</div>`;
     return `<div class="mp-f">${head || run ? `<div class="mp-h">${head ? `<b>${famName(f)}</b>` : ''}${run ? `<small class="faint">measured ${bnAge(run.at)}</small>${ranked.length ? '<small class="faint">best first</small>' : ''}` : '<small class="faint">not measured yet</small>'}</div>` : ''}
-      ${ranked.map((g, i) => `<label class="mp-r">${box(g.m)}<span class="mp-rk">${i + 1}</span>${name(g.m)}<span class="mp-v">${bnNums(g.r.x)}${older(g)}</span></label>`).join('')}
-      ${failed.length ? `<div class="mp-sub faint">Failed on this route</div>${failed.map(g => `<label class="mp-r mp-x">${box(g.m)}<span class="mp-rk">✕</span>${name(g.m)}<span class="mp-v"><span class="bn-bad" title="${esc(g.r.x.error || 'failed')}">${esc(shortErr(g.r.x.error))}</span>${older(g)}</span></label>`).join('')}` : ''}
-      ${never.length ? `${run ? '<div class="mp-sub faint">Not measured on this route</div>' : ''}<div class="mp-g">${never.map(g => `<label class="mp-r mp-x">${box(g.m)}${name(g.m)}</label>`).join('')}</div>` : ''}</div>`;
+      ${ranked.map((kk, i) => row(kk, '', `<span class="mp-rk">${i + 1}</span>`, `<span class="mp-v">${bnNums(kk.best.r.x)}${older(kk.best)}</span>`)).join('')}
+      ${failed.length ? `<div class="mp-sub faint">Failed on this route</div>${failed.map(kk => row(kk, ' mp-x', '<span class="mp-rk">✕</span>', `<span class="mp-v">${errTxt(kk.bad)}${older(kk.bad)}</span>`)).join('')}` : ''}
+      ${never.length ? `${run ? '<div class="mp-sub faint">Not measured on this route</div>' : ''}<div class="mp-g">${never.map(kk => row(kk, ' mp-x', '', '')).join('')}</div>` : ''}</div>`;
   };
   const pair = () => ({ iran: $('[name=serverId]', m).value, foreign: $('[name=foreignId]', m).value || '' });
   const paintPaths = () => {
@@ -3654,7 +3705,7 @@ function applyBenchToTunnel(fd, method) {
     <div class="ff">${opts.map(t => `<button class="btn" data-t="${t.id}" data-notr>${esc(t.name)}</button>`).join('')}</div>`, true);
   $$('[data-t]', m).forEach(b => b.onclick = async () => { try { const r = await api('/tunnels/apply', { ID: b.dataset.t, Method: method, Family: fd.family }); m.remove(); STATE.view = 'tunnels'; paintNav(); renderView(); const t = STATE.tunnels.find(x => x.id === b.dataset.t); openLog(t, r.job); } catch (e) { alertModal('Error', e.message); } });
 }
-const methodTitle = (id) => STATE.methods.find(m => m.id === id)?.title || id;
+const methodTitle = (id) => { const m = STATE.methods.find(x => x.id === id); return m ? mLabel(m) : id; };
 
 /* ---------------- log drawer ---------------- */
 function openLog(t, jobId) {

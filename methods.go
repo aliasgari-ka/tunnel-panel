@@ -203,6 +203,14 @@ type Method struct {
 	// The benchmark waits that long before it measures, and Apply before it moves the
 	// users to a path it just started.
 	Warmup int `json:"warmup,omitempty"`
+	// Kin: methods that do the same job are one method in the UI, the differences a choice of
+	// variant (see methodKins). Only the UI groups them: each variant keeps its own ID, so
+	// stored tunnels, path keys ("bp_pckfec|v4"), route switches, hand-set options and the
+	// benchmark history are untouched. A method with no kin is its own (Kin = ID, no Variant).
+	Kin      string `json:"kin"`
+	KinTitle string `json:"kinTitle"`
+	Variant  string `json:"variant,omitempty"`
+	KinOrder int    `json:"kinOrder,omitempty"` // its place among the kin's variants
 }
 
 // altLabel names an alternative option set for logs and titles ("carrier sni").
@@ -287,6 +295,37 @@ var methodGroups = map[string]string{
 
 const groupKernel = "Kernel GRE / IPsec / WireGuard"
 
+// methodKin is one UI method made of several near-identical ones.
+type methodKin struct {
+	ID, Title string
+	Variants  [][2]string // method ID, variant label — in the order the UI lists them
+}
+
+// methodKins: the methods that do the same job, each kin shown as one method whose variants
+// are a choice (2026-12-05: 23 methods were 23 rows in every list). The first variant is the
+// one a kin starts with when nothing else was chosen.
+var methodKins = []methodKin{
+	{"backhaul", "Backhaul", [][2]string{{"premium", "Premium (ipx/tun)"}, {"backhaul", "open-source"}, {"premium1", "Premium v1 (legacy)"}}},
+	{"bp", "BackPack reverse", [][2]string{{"bp_reverse", "v1"}, {"bp2_reverse", "v2"}, {"bp_multi", "WSMux multi-link"}}},
+	{"bppck", "BackPack PCK (KCP/FEC, lossy paths)", [][2]string{{"bp_pckfec", "3 links"}, {"bp_pckturbo", "turbo · 6 links"}, {"bp2_rpck", "v2 reverse"}, {"bp2_pck", "v2 direct"}}},
+	{"tp", "TP", [][2]string{{"tpk", "Tunnel"}, {"tpk_rev", "Reverse (mTLS)"}}},
+	{"ipsec", "IPsec", [][2]string{{"ipsec6", "IKEv2 (strongSwan)"}, {"espsk", "static key (ESP)"}}},
+	{"gre", "GRE", [][2]string{{"gre", "plain"}, {"direct6", "direct v6 (ip6gre, UDP carrier)"}}},
+	{"golden", "Golden-GRE", [][2]string{{"golden", "DNS / ICMP facade"}, {"icmp", "ping only"}}},
+}
+
+// kinOf returns a method's kin, its title and its variant label ("" for a method on its own).
+func kinOf(m *Method) (id, title, variant string, order int) {
+	for _, k := range methodKins {
+		for i, v := range k.Variants {
+			if v[0] == m.ID {
+				return k.ID, k.Title, v[1], i
+			}
+		}
+	}
+	return m.ID, m.Title, "", 0
+}
+
 func register(m *Method) {
 	if m.Group == "" {
 		m.Group = methodGroups[m.ID]
@@ -294,6 +333,7 @@ func register(m *Method) {
 	if m.Group == "" {
 		m.Group = "Other"
 	}
+	m.Kin, m.KinTitle, m.Variant, m.KinOrder = kinOf(m)
 	methods = append(methods, m)
 	methodByID[m.ID] = m
 }
