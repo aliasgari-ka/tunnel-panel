@@ -401,22 +401,33 @@ func staticAmd64Emulated(ctx context.Context, j *Job, label string, h Host, art 
 		j.log("[%s] %s already installed (amd64 core under qemu-x86_64, up to date)", label, art.Dest)
 		return nil
 	}
-	out, err = h.Run(ctx, `if ! command -v qemu-x86_64-static >/dev/null 2>&1 && ! command -v qemu-x86_64 >/dev/null 2>&1; then
-  (apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq qemu-user-static >/dev/null 2>&1) || apt-get install -y -qq qemu-user >/dev/null 2>&1 || dnf install -y qemu-user-static >/dev/null 2>&1 || true
-fi
-command -v qemu-x86_64-static >/dev/null 2>&1 || command -v qemu-x86_64 >/dev/null 2>&1 || [ -x `+shq(qemu)+` ] || { echo "could not install qemu-user-static (qemu-x86_64)"; exit 1; }`, nil)
-	if err != nil {
-		return fmt.Errorf("%s", lastLine(out))
-	}
+	// the pinned qemu 10 first: it needs only curl, and it is the emulator the wrapper
+	// prefers. A server whose package manager is broken (or has no qemu-user package)
+	// used to be refused here before qemu 10 was even tried.
 	out, _ = h.Run(ctx, qemuNewScript(qemu), nil)
 	if l := lastLine(out); l != "" {
 		j.log("[%s] %s", label, l)
+	}
+	out, err = h.Run(ctx, staticEmuCheck(qemu), nil)
+	if err != nil {
+		return fmt.Errorf("%s", lastLine(out))
 	}
 	if err := pushBlobs(ctx, j, label, h, []blob{{art.Dest + ".amd64", core, 0o755}, {art.Dest, []byte(qemuWrapper(art.Dest, art.Asset)), 0o755}}); err != nil {
 		return err
 	}
 	j.log("[%s] %s runs under qemu-x86_64 on this server (expect more CPU use than native)", label, art.Asset)
 	return nil
+}
+
+// staticEmuCheck makes sure some x86-64 emulator exists on the host: the pinned one at
+// qemu (qemuNewScript ran just before), else the distro's qemu-user, installed when
+// missing. Only a server with neither fails.
+func staticEmuCheck(qemu string) string {
+	return `[ -x ` + shq(qemu) + ` ] && exit 0
+if ! command -v qemu-x86_64-static >/dev/null 2>&1 && ! command -v qemu-x86_64 >/dev/null 2>&1; then
+  (apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq qemu-user-static >/dev/null 2>&1) || apt-get install -y -qq qemu-user >/dev/null 2>&1 || dnf install -y qemu-user-static >/dev/null 2>&1 || true
+fi
+command -v qemu-x86_64-static >/dev/null 2>&1 || command -v qemu-x86_64 >/dev/null 2>&1 || { echo "could not install an x86-64 emulator (qemu 10 download and qemu-user-static both failed)"; exit 1; }`
 }
 
 // qemuNew is the x86-64 emulator the panel installs for TP's core on arm64 hosts: Debian
@@ -466,13 +477,16 @@ mkdir -p "$(dirname "$Q")" && install -m0755 usr/bin/qemu-x86_64 "$Q.new" && mv 
 
 // qemuWrapper runs the static amd64 program dest.amd64 under the pinned qemu 10 next to
 // it when there is one, else under the distro's qemu-x86_64.
+// Without any emulator it waits 30 s before
+// failing: the unit restarts 3 s after every exit, and each round ran the path's firewall
+// scripts again for nothing.
 func qemuWrapper(dest, asset string) string {
 	return fmt.Sprintf(`#!/bin/sh
 # %[2]s exists for amd64 only: run it under qemu-x86_64 on this CPU.
 # %[3]s: the panel's qemu 10 first (the distro's qemu 6.x corrupts Go programs' memory).
 Q=%[4]s
 [ -x "$Q" ] || Q=$(command -v qemu-x86_64-static || command -v qemu-x86_64)
-[ -n "$Q" ] || { echo "no x86-64 emulator: apt install qemu-user-static"; exit 1; }
+[ -n "$Q" ] || { echo "no x86-64 emulator: apt install qemu-user-static"; sleep 30; exit 1; }
 exec "$Q" %[1]s.amd64 "$@"
 `, shq(dest), asset, qemuNew.Mark, shq(path.Dir(dest)+"/qemu-x86_64"))
 }

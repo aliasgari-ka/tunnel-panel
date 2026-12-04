@@ -1079,6 +1079,7 @@ func (a *App) applyHot(ctx context.Context, j *Job, t *Tunnel, m *Method, srv *S
 			if pm == nil {
 				return fmt.Errorf("unknown method")
 			}
+			a.learnArch(ctx, pm, t, irHost, khHost)
 			irP, khP, err := a.build(pm, pt, srv)
 			if err != nil {
 				return err

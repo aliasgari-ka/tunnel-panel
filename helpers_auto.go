@@ -343,7 +343,11 @@ func (a *App) helperInUse(file string) bool {
 	in := false
 	a.store.View(func(st *State) {
 		for _, t := range st.Tunnels {
-			for _, id := range []string{t.Active, t.Selected} {
+			ids := []string{t.Active, t.Selected}
+			for _, p := range t.Paths { // a standby path runs the core too
+				ids = append(ids, p.Method)
+			}
+			for _, id := range ids {
 				if m := methodByID[id]; m != nil && m.Helper == base {
 					in = true
 				}
