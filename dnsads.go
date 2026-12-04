@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -159,13 +160,8 @@ func dnsAdsErr(rc int, lines []string, err error) error {
 
 // dnsAdsSet turns ad blocking on or off on the server's resolver and reads the DNS line again.
 func (a *App) dnsAdsSet(ctx context.Context, srv *Server, on bool) (DNSExit, error) {
-	v := "0"
-	if on {
-		v = "1"
-	}
-	rc, lines, err := a.igShell(ctx, srv, "ADS="+v+"\n"+dnsQuery+dnsAdsScript, dnsAdsTmo)
-	if e := dnsAdsErr(rc, lines, err); e != nil {
-		return DNSExit{}, e
+	if _, err := a.dnsAdsRun(ctx, srv, on); err != nil {
+		return DNSExit{}, err
 	}
 	d, err := a.dnsExitRead(ctx, srv)
 	if err != nil {
@@ -173,6 +169,44 @@ func (a *App) dnsAdsSet(ctx context.Context, srv *Server, on bool) (DNSExit, err
 		return DNSExit{}, errors.New("done, but the DNS reading failed: " + err.Error())
 	}
 	return d, nil
+}
+
+// dnsAdsRun turns ad blocking on or off and returns how many ad domains are refused now. A server
+// that does not answer names itself yet gets the resolver pin first (the same as "Resolve on this
+// server"), so a new server can block ads from its first night.
+func (a *App) dnsAdsRun(ctx context.Context, srv *Server, on bool) (int, error) {
+	v := "0"
+	if on {
+		v = "1"
+	}
+	run := func() (int, []string, error) {
+		return a.igShell(ctx, srv, "ADS="+v+"\n"+dnsQuery+dnsAdsScript, dnsAdsTmo)
+	}
+	rc, lines, err := run()
+	if err == nil && rc == 11 && on {
+		if _, e := a.dnsExitFix(ctx, srv, false); e != nil {
+			return 0, errors.New("the server's own resolver could not be set up: " + e.Error())
+		}
+		rc, lines, err = run()
+	}
+	if e := dnsAdsErr(rc, lines, err); e != nil {
+		return 0, e
+	}
+	if !on {
+		return 0, nil
+	}
+	return dnsAdsCount(lines), nil
+}
+
+// dnsAdsCount reads "<n> ad domains are refused" from the script's output.
+func dnsAdsCount(lines []string) int {
+	for _, l := range lines {
+		if f := strings.Fields(l); len(f) > 4 && f[1] == "ad" && f[2] == "domains" && f[3] == "are" && f[4] == "refused" {
+			n, _ := strconv.Atoi(f[0])
+			return n
+		}
+	}
+	return 0
 }
 
 // dnsAdsMsg is the toast after a change.

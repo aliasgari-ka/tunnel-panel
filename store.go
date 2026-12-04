@@ -81,6 +81,8 @@ type Server struct {
 	CountryIP     string `json:"countryIp,omitempty"`
 	// Igproxy: the server is on the IG routing page (it runs, or is to run, the igproxy agent)
 	Igproxy bool `json:"igproxy,omitempty"`
+	// AdBlock: the Routes tab's ad-blocker choice, "on" / "off" by hand, "" = the default (adsauto.go)
+	AdBlock string `json:"adBlock,omitempty"`
 	// HW: its cores, RAM and disk, from the once-a-minute resource check (hardware.go)
 	HW *Hardware `json:"hw,omitempty"`
 }

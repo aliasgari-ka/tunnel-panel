@@ -76,8 +76,9 @@ type igServerView struct {
 	Info    map[string]string `json:"info"`
 	Auto    *igAutoView       `json:"auto,omitempty"` // the automatic repair (igauto.go)
 	// ReadOnly: the machine is shared with the panel owner; this account only looks (igshared.go)
-	ReadOnly    bool   `json:"readOnly,omitempty"`
-	ReadOnlyWhy string `json:"readOnlyWhy,omitempty"`
+	ReadOnly    bool     `json:"readOnly,omitempty"`
+	ReadOnlyWhy string   `json:"readOnlyWhy,omitempty"`
+	Ads         *adsView `json:"ads,omitempty"` // the Routes tab's ad blocker (adsauto.go)
 }
 
 func (s *Server2) igServers(w http.ResponseWriter, r *http.Request) {
@@ -90,7 +91,7 @@ func (s *Server2) igServers(w http.ResponseWriter, r *http.Request) {
 		if host == "" {
 			host = x.IPv6
 		}
-		v := igServerView{ID: x.ID, Owner: x.Owner, Name: x.Name, Host: host, Country: x.Country, Info: igWithOuts(x.ID, infos[x.ID]), Auto: s.app.igAutoViewOf(x.ID)}
+		v := igServerView{ID: x.ID, Owner: x.Owner, Name: x.Name, Host: host, Country: x.Country, Info: igWithOuts(x.ID, infos[x.ID]), Auto: s.app.igAutoViewOf(x.ID), Ads: adsViewOf(x, time.Now())}
 		if s.igReadOnly(admin, x) {
 			v.ReadOnly, v.ReadOnlyWhy = true, igSharedMsg
 		}
@@ -356,6 +357,7 @@ func (s *Server2) igEnable(w http.ResponseWriter, r *http.Request) {
 		if y := s.app.store.serverLocked(st, in.ID); y != nil {
 			if in.On && !wasOn {
 				twin = igTwinAdopt(st, in.ID)
+				y.AdBlock = adsNewChoice(st, y) // ad blocking is on by default on a new server
 			}
 			y.Igproxy = in.On
 		}
