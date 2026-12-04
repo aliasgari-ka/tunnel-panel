@@ -160,6 +160,7 @@ func main() {
 	go app.gemLoop()
 	go app.gemOneLoop()
 	go app.dnsExitLoop()
+	go app.adsLoop()
 	go app.gemAcctLoop()
 	go gemWatchLoop()
 	app.usage = loadUsage()

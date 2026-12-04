@@ -585,7 +585,12 @@ func (s *Server2) igDNS(w http.ResponseWriter, r *http.Request) {
 	var d DNSExit
 	msg := ""
 	if ads {
+		s.app.adsSetChoice(x, in.Ads) // a hand choice: kept, and the night loop holds it
 		d, err = s.app.dnsAdsSet(ctx, x, in.Ads == "on")
+		if err == nil {
+			n := d.Ads
+			adsNote(x.IPv4, func(a *adsSeen) { a.N, a.Why, a.Next, a.At = n, "", 0, time.Now().Unix() })
+		}
 		msg = dnsAdsMsg(in.Ads == "on", d)
 	} else if in.Fix || in.Undo {
 		d, err = s.app.dnsExitFix(ctx, x, in.Undo)

@@ -4512,7 +4512,7 @@ function igsvDraw() {
   const bulk = (c) => `<details class="more igsv-bulk"><summary class="btn sm ghost" title="${esc(L('the whole group at once', 'همهٔ این گروه با هم'))}">${L('All', 'همه')} ▾</summary><div class="pop">
     ${[['auto', L('All → Auto', 'همه ← خودکار')], ['warp', L('All → WARP', 'همه ← WARP')], ['proxy', L('All → Outbounds', 'همه ← خروجی‌ها')], ['direct', L('All → Direct', 'همه ← مستقیم')]]
       .map(([k, t]) => `<button class="mi" data-bulk="${c[0]}" data-to="${k}">${t}</button>`).join('')}</div></details>`;
-  box.innerHTML = `<div class="card pad igsvw">
+  box.innerHTML = igAdsBar(s) + `<div class="card pad igsvw">
     <div class="igsv-top"><input class="inp" id="igsvq" type="search" placeholder="${esc(L('Search services…', 'جستجوی سرویس…'))}" value="${esc(IGSVQ.q)}" autocomplete="off">
       <span class="igsv-sum">${all.length} ${L('services', 'سرویس')}${bad ? ` · <b class="bad">${bad} ⚠</b>` : ''}</span>
       <details class="igsv-help"><summary title="${esc(L('What the exits mean', 'معنی خروجی‌ها'))}" aria-label="?">ⓘ</summary><div class="igsv-tip">${L(
@@ -4547,6 +4547,42 @@ function igsvDraw() {
   });
   $$('[data-igsvdep]', box).forEach(b => b.onclick = () => igAct(igS({ action: 'deploy' }), `Install / update the agent on ${s.name}? A few seconds without routing; settings and WARPs are kept.`));
   $('#igrd', box).onclick = () => igAct(igS({ action: 'routes' }), null, { refresh: false });
+  $$('[data-igads2]', box).forEach(b => b.onclick = () => igAdsSet(s, b.dataset.igads2 === 'on'));
+}
+// ---- ad blocker (adsauto.go): the server's own DNS refuses ad domains for all its users. On by
+// default for new servers and, from the night of 2026-12-07, for all; a hand choice here is kept.
+const IGADS = { busy: '' };
+function igAdsBar(s) {
+  const a = s.ads; if (!a) return '';
+  const on = a.n > 0, busy = IGADS.busy === s.id;
+  const from = new Date(a.from * 1000).toLocaleDateString();
+  const st = busy ? L('Working… (about a minute)', 'در حال انجام… (حدود یک دقیقه)')
+    : a.n < 0 ? L('Checking…', 'در حال بررسی…')
+    : on ? L(`On · ${a.n.toLocaleString()} ad domains blocked`, `روشن · ${a.n.toLocaleString()} دامنهٔ تبلیغاتی بسته`)
+    : a.want ? L('On from tonight (the panel turns it on at night)', 'از امشب روشن (پنل شب روشنش می‌کند)') : L('Off', 'خاموش');
+  const how = a.set === 'on' || a.set === 'off' ? L('set by hand', 'دستی') : on || a.want ? L('default', 'پیش‌فرض') : L(`default: on for all servers from ${from}`, `پیش‌فرض: از ${from} برای همه سرورها روشن`);
+  const next = on || a.want ? 'off' : 'on';
+  const btn = s.readOnly || busy ? '' : `<button class="btn sm${next === 'on' ? ' pri' : ''}" data-igads2="${next}">${next === 'on' ? L('Turn on', 'روشن کن') : L('Turn off', 'خاموش کن')}</button>`;
+  return `<div class="card pad igads" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+    <b>🛡 ${L('Ad blocker (YouTube, apps, sites)', 'ضد تبلیغ (یوتیوب، برنامه‌ها، سایت‌ها)')}</b>
+    <span class="${on ? 'ok' : 'muted'}">${esc(st)}</span><span class="faint">${esc(how)}</span><span style="flex:1"></span>${btn}
+    <details class="igsv-help"><summary aria-label="?">ⓘ</summary><div class="igsv-tip">${L(
+      'This server\'s own DNS refuses about 200 000 ad and tracking domains for all its users, so apps and pages don\'t load their ads. YouTube\'s ads inside the video come from the same servers as the video and stay. A browser or phone with its own secure DNS skips it.',
+      'DNS خود این سرور حدود ۲۰۰ هزار دامنهٔ تبلیغاتی و ردیاب را برای همه کاربرانش جواب نمی‌دهد، پس برنامه‌ها و سایت‌ها تبلیغ‌شان را نمی‌گیرند. تبلیغ داخل ویدیوی یوتیوب از همان سرور ویدیو می‌آید و می‌ماند. مرورگر یا گوشی‌ای که DNS امن خودش را دارد از آن رد نمی‌شود.')}</div></details>
+    ${a.why ? `<div class="mwarn" style="flex-basis:100%">${esc(a.why)}</div>` : ''}</div>`;
+}
+async function igAdsSet(s, on) {
+  if (IGADS.busy) return;
+  if (!confirm(on ? L(`Turn the ad blocker on for every user of ${s.name}? DNS restarts once (a few seconds).`, `ضد تبلیغ برای همه کاربران ${s.name} روشن شود؟ DNS یک بار ری‌استارت می‌شود (چند ثانیه).`)
+    : L(`Turn the ad blocker off on ${s.name}? It stays off (the default won't turn it back on).`, `ضد تبلیغ روی ${s.name} خاموش شود؟ خاموش می‌ماند (پیش‌فرض دوباره روشنش نمی‌کند).`))) return;
+  IGADS.busy = s.id; if (IG.cur && IG.cur.id === s.id && IG.tab === 'routes') igsvDraw();
+  try {
+    const r = await api('/igproxy/dns', { id: s.id, ads: on ? 'on' : 'off' });
+    s.ads = Object.assign({}, s.ads, { set: on ? 'on' : 'off', want: on, n: (r.dns && r.dns.ads) || 0, why: '' });
+    toast(r.msg || (on ? L('Ad blocker is on', 'ضد تبلیغ روشن شد') : L('Ad blocker is off', 'ضد تبلیغ خاموش شد')));
+  } catch (e) { toast(e.message); }
+  IGADS.busy = '';
+  if (IG.cur && IG.cur.id === s.id && IG.tab === 'routes') igsvDraw();
 }
 // ---- My sites: one card per site (its own domain + every subdomain, and the other domains it
 // loads), delete = all of them; adding finds those other domains first (igsites.go).
