@@ -263,7 +263,7 @@ func igSvcCheckKeys(srv *Server, inf map[string]string) []string {
 			continue
 		}
 		// the hub's own IP is the Google test account's exit: no Google page from it (YouTube Music on direct)
-		if d.Key == "YTM" && gemIsHome(srv) && inf["ytm"] == "direct" {
+		if d.Key == "YTM" && gemIsHome(srv) && gemHomeExitRoute(inf["ytm"]) {
 			continue
 		}
 		keys = append(keys, d.Key)

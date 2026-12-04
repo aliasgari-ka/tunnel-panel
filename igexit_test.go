@@ -968,3 +968,20 @@ case "$a" in u) echo -n "200 https://notebook.google/?location=unsupported";; k)
 		}
 	}
 }
+
+// The home server's ladder never offers its own IPv6: that /64 is the test account's (2026-12-04).
+func TestIgExLadderHomeNoV6(t *testing.T) {
+	home := &Server{IPv4: gemHomeHost(), IPv6: "2a0a:4cc0:c0:2253::1"}
+	inf := map[string]string{"warps": "2", "proxies": "1", "prelay": ""}
+	for _, svc := range []string{"GOOGLE", "YTM"} {
+		for _, c := range igExLadder(svc, home, inf, "warp6") {
+			if gemHomeExitRoute(c) {
+				t.Errorf("%s ladder on the home server offers %s", svc, c)
+			}
+		}
+	}
+	other := &Server{IPv4: "159.195.78.190", IPv6: "2a0a:4cc0:c2::1"}
+	if l := igExLadder("GOOGLE", other, inf, "warp6"); !contains(l, "ipv6") {
+		t.Errorf("another server lost its IPv6 step: %v", l)
+	}
+}
