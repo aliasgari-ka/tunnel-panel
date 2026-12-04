@@ -700,7 +700,7 @@ func TestIgExGoogleCaptcha(t *testing.T) {
 	}
 	s := igExScript([]string{"GOOGLE"}, 12371)
 	i := strings.Index(s, "g(){")
-	end := "$(cb) $(ga)\"; }"
+	end := "$(cb) $(ga) $(nb)\"; }"
 	j := strings.Index(s[i:], end)
 	if i < 0 || j < 0 {
 		t.Fatal("no g() in the script")
@@ -719,7 +719,7 @@ else echo '"og.qtm","de"' > "$o"; echo -n "200 "; fi
 	}
 	run := func(sorry string) string {
 		nf := filepath.Join(dir, "n"+sorry)
-		sh := "UA=x; X=; f=$(mktemp); v6(){ echo -; }; rt(){ echo -; }; cb(){ echo -; }; ga(){ echo -; }\n" + gfn + "\ng; rm -f \"$f\"\n"
+		sh := "UA=x; X=; f=$(mktemp); v6(){ echo -; }; rt(){ echo -; }; cb(){ echo -; }; ga(){ echo -; }; nb(){ echo -; }\n" + gfn + "\ng; rm -f \"$f\"\n"
 		cmd := exec.Command("bash", "-c", sh)
 		cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "NFILE="+nf, "SORRY="+sorry)
 		out, err := cmd.CombinedOutput()
@@ -861,5 +861,43 @@ func TestIgPageGoogleProxyState(t *testing.T) {
 	}
 	if !strings.Contains(string(fa), `"Google on a proxy (no allowed WARP)": "Google روی پروکسی (وارپ مجاز ندارد)"`) {
 		t.Error("no Persian for GPROXY")
+	}
+}
+
+// NotebookLM lives on notebook.google.com now and has its own country list: an exit Google
+// sends to "?location=unsupported" fails, a page that opened or was not read does not.
+func TestIgExVerdictNotebook(t *testing.T) {
+	m, _ := igExParse([]string{"X GOOGLE 200 de - - proxy2 200 - unsup"})
+	if m["GOOGLE"].Nb != "unsup" {
+		t.Fatalf("nb %q", m["GOOGLE"].Nb)
+	}
+	if v, why := igExVerdict("GOOGLE", m["GOOGLE"]); v != "bad" || !strings.Contains(why, "NotebookLM") {
+		t.Fatalf("unsup: %s %q", v, why)
+	}
+	for _, l := range []string{"X GOOGLE 200 de - - proxy2 200 - ok", "X GOOGLE 200 de - - proxy2 200 - -", "X GOOGLE 200 de - - proxy2 200 -", "X GOOGLE 200 de - - warp6 200 3 ok"} {
+		m, _ := igExParse([]string{l})
+		if v, why := igExVerdict("GOOGLE", m["GOOGLE"]); v != "ok" {
+			t.Errorf("%q: %s %q", l, v, why)
+		}
+	}
+	// a place from the test browser does not hide it: Gemini's country list is not NotebookLM's
+	if v, _ := igExVerdict("GOOGLE", &igExRead{Code: "200", Dom: "fr", Place: "France", Nb: "unsup"}); v != "bad" {
+		t.Error("NotebookLM refused with a place must fail")
+	}
+	sc := igExScript([]string{"GOOGLE"}, gemRelayPort)
+	if !strings.Contains(sc, "https://notebook.google.com/") || !strings.Contains(sc, "location=unsupported") {
+		t.Fatal("script reads no NotebookLM")
+	}
+	// the WARP number stays where it was (field 9), NotebookLM is the field after it
+	m, _ = igExParse([]string{"X GOOGLE 200 de - ok warp6 200 3 unsup"})
+	if m["GOOGLE"].Exit != "3" || m["GOOGLE"].Nb != "unsup" {
+		t.Fatalf("fields: exit %q nb %q", m["GOOGLE"].Exit, m["GOOGLE"].Nb)
+	}
+}
+
+// Hong Kong has no Gemini: the keyless verdict must say so like the browser's place does.
+func TestIgExVerdictHongKong(t *testing.T) {
+	if v, _ := igExVerdict("GOOGLE", &igExRead{Code: "200", Dom: "com.hk", Route: "direct", Home: "HK"}); v != "bad" {
+		t.Fatalf("com.hk passed: %s", v)
 	}
 }
