@@ -83,6 +83,43 @@ func wpClone(p *WarpPool) *WarpPool {
 	return &c
 }
 
+// igTwinAdopt: entry id has just been put on the page. When the same machine is already there
+// under another entry, id takes that entry's records (pins, the "WARP refuses signed-in users"
+// mark, the WARP pool) before anything can copy the other way: the admin's new entry becomes the
+// driver at once, and its empty records were copied over the old entry's (2026-12-04 bug hunt:
+// adding "usa" next to usa-kharej would have dropped Google's pin to proxy 9 and its mark). It
+// reports whether the machine was already on the page.
+func igTwinAdopt(st *State, id string) bool {
+	var me *Server
+	for _, x := range st.Servers {
+		if x.ID == id {
+			me = x
+		}
+	}
+	if me == nil || me.IPv4 == "" {
+		return false
+	}
+	for _, x := range st.Servers {
+		if x.ID == id || !x.Igproxy || x.IPv4 != me.IPv4 {
+			continue
+		}
+		if st.IgAuto[x.ID] != nil {
+			if st.IgAuto == nil {
+				st.IgAuto = map[string]map[string]*IgAutoSvc{}
+			}
+			st.IgAuto[id] = igAutoClone(st.IgAuto[x.ID])
+		}
+		if st.WarpPool[x.ID] != nil {
+			if st.WarpPool == nil {
+				st.WarpPool = map[string]*WarpPool{}
+			}
+			st.WarpPool[id] = wpClone(st.WarpPool[x.ID])
+		}
+		return true
+	}
+	return false
+}
+
 // igTwinCopy puts the driver's records on its twins in st; it reports whether anything changed.
 func igTwinCopy(st *State) bool {
 	changed := false

@@ -22,7 +22,7 @@ func TestIgExRelayCands(t *testing.T) {
 		"us2": {"google": "proxy2", "prelay": "2:10.0.0.1:12370"}, // its users go through us: no users' route
 		// de: routes not known -> own IP only
 	}
-	got := igExRelayCands(us, []*Server{tr, nl, nlTwin, us2, de}, infs, "GOOGLE")
+	got := igExRelayCands(us, []*Server{tr, nl, nlTwin, us2, de}, infs, "GOOGLE", false)
 	var s []string
 	for _, c := range got {
 		s = append(s, fmt.Sprintf("%s:%d", c.D.Name, c.Port))
@@ -33,13 +33,13 @@ func TestIgExRelayCands(t *testing.T) {
 	}
 	// a plain outbound (not a relay) on the donor still offers its users' route
 	infs["us2"] = map[string]string{"google": "proxy1", "prelay": "2:10.0.0.9:12371"}
-	got = igExRelayCands(us, []*Server{us2}, infs, "GOOGLE")
+	got = igExRelayCands(us, []*Server{us2}, infs, "GOOGLE", false)
 	if len(got) != 2 || got[1].Port != gemRelayPort {
 		t.Fatalf("outbound donor: %+v", got)
 	}
 	// YouTube Music looks at the donor's YTM route
 	infs["tr"] = map[string]string{"google": "direct", "ytm": "off"}
-	got = igExRelayCands(us, []*Server{tr}, infs, "YTM")
+	got = igExRelayCands(us, []*Server{tr}, infs, "YTM", false)
 	if len(got) != 1 {
 		t.Fatalf("ytm off: %+v", got)
 	}

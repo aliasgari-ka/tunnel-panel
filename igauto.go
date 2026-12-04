@@ -972,7 +972,12 @@ func (s *Server2) igAutoSet(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		set := in.Mode == "nowarp"
-		s.app.igAutoPut(x.ID, in.Svc, func(a *IgAutoSvc) { a.NoWarp = set })
+		s.app.igAutoPut(x.ID, in.Svc, func(a *IgAutoSvc) {
+			a.NoWarp = set
+			if set {
+				igNoWarpClear(a)
+			}
+		})
 		word := map[bool]string{true: "marked \"WARP refuses signed-in users\": never on a WARP here", false: "mark \"WARP refuses signed-in users\" cleared"}[set]
 		s.app.igAutoLog(x, in.Svc, "info", igSvcName(in.Svc)+": "+word+" (by "+orDash(user)+")")
 		writeJSON(w, s.app.igAutoViewOf(x.ID))
