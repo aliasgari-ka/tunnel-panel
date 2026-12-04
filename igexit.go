@@ -645,6 +645,7 @@ func (a *App) igExRun(ctx context.Context, srv *Server, svcs []string, port int)
 
 // igExCheck reads one server's Google and YouTube Music and moves the ones that fail; true = look again soon.
 func (a *App) igExCheck(ctx context.Context, srv *Server) bool {
+	srv = a.igDriverOf(srv) // a machine listed twice: only its driver acts (igtwin.go)
 	// one at a time with igsvc on a server: both change routes
 	igSvcMem.Lock()
 	if igSvcMem.busy[srv.ID] {

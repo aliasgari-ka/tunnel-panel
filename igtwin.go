@@ -171,4 +171,38 @@ func (a *App) igTwinSync() {
 		}
 	}
 	igExMem.Unlock()
+	// Instagram's live reading too: the twin's card showed no country and its state could
+	// differ from the driver's (igInfo falls back to the agent's older igcc / igmus)
+	igAutoMem.Lock()
+	for t, d := range tw {
+		if l := igAutoMem.live[d]; l != nil {
+			c := *l
+			igAutoMem.live[t] = &c
+		}
+	}
+	igAutoMem.Unlock()
+}
+
+// igDriverOf: the entry that drives srv's machine (srv itself when it is not a twin). A check
+// started from a twin's card (a pin, a switch) ran on the twin's id: its busy guard did not
+// see the driver's check on the same agent, so two repairs ran against one router.
+func (a *App) igDriverOf(srv *Server) *Server {
+	if srv == nil {
+		return srv
+	}
+	var d *Server
+	a.store.View(func(st *State) {
+		if id := igTwinMap(st.Servers)[srv.ID]; id != "" {
+			for _, x := range st.Servers {
+				if x.ID == id {
+					c := *x
+					d = &c
+				}
+			}
+		}
+	})
+	if d != nil {
+		return d
+	}
+	return srv
 }
