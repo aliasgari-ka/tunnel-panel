@@ -36,10 +36,18 @@ log_level = "info"
 `
 
 // bpPckKCP is the KCP and FEC tuning of the pck recipe (both ends must match).
+//
+// kcp_interval is KCP's own timer, and it runs whether the path has users or not. The kits
+// write 10 ms; measured on a private pair (xe108-kharej and france, 2026-12-04) a waiting
+// path cost 1.0 % / 1.3 % of a core at 10 ms and 0.67 % / 0.70 % at 20 ms, with the same
+// speed (119 against 115-119 Mbit/s) and the same answer time (17 ms). A tunnel has two such
+// paths waiting on every route, and on Iran's slower cores each took 3.5-6.7 %. heartbeat,
+// FEC and the link count changed nothing while waiting. A running path keeps its config
+// until it is applied again.
 const bpPckKCP = `kcp_datashards = 10
 kcp_parityshards = 4
 kcp_nodelay = 1
-kcp_interval = 10
+kcp_interval = 20
 kcp_resend = 2
 kcp_nocongestion = 1
 kcp_acknodelay = true

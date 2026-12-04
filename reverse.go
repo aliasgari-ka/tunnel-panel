@@ -276,6 +276,18 @@ func iranPortSpans(t *Tunnel, mid string) []portSpan {
 // would use: two DNAT rules or listeners on one port means only one tunnel gets the traffic.
 func portClash(st *State, t *Tunnel, mid string) error {
 	mine := iranPortSpans(t, mid)
+	// the tunnel's own ports first: a reverse core listens on its tunnel port and on every
+	// users' port, so one number can't be both (BackPack was told to bind 443 twice)
+	for _, tp := range mine {
+		if !strings.Contains(tp.what, "tunnel port") {
+			continue
+		}
+		for _, fp := range mine {
+			if fp.what == "forwarded port" && tp.lo >= fp.lo && tp.lo <= fp.hi {
+				return fmt.Errorf("Iran port %d is set as the %s and is also one of this tunnel's own users' ports — clear the tunnel-port option (the panel then picks a free one) or set a different one", tp.lo, tp.what)
+			}
+		}
+	}
 	for _, o := range st.Tunnels {
 		// a hot-standby path (ID "<tunnel>x<index>") of o is o itself: its first path takes
 		// o's own tunnel port, which used to be refused as a clash with o — and so the

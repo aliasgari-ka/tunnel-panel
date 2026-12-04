@@ -341,8 +341,10 @@ type dcPat struct {
 
 // dcPatterns, most specific first. Samples from the live cores are in downcause_test.go.
 var dcPatterns = []dcPat{
-	{Code: "port_in_use", Strong: true, Re: regexp.MustCompile(`(?i)address already in use|bind: address in use|EADDRINUSE`),
+	{Code: "port_in_use", Strong: true, Re: regexp.MustCompile(`(?i)address already in use|bind: address in use|EADDRINUSE|something else( on this server)? is (already )?listening`),
 		En: "its port is already taken by another program (address already in use)", Fa: "پورتش را برنامه‌ی دیگری گرفته است (address already in use)"},
+	{Code: "pck_owner", Strong: true, Re: regexp.MustCompile(`(?i)pck: another process may still own`),
+		En: "a BackPack v1 PCK path runs on this server, and v2 PCK won't start beside it (remove one of the two)", Fa: "یک مسیر PCK نسخه‌ی ۱ بک‌پک روی این سرور اجراست و PCK نسخه‌ی ۲ کنارش شروع نمی‌شود (یکی از این دو را بردارید)"},
 	// the vendor's licence service failing is not this server's licence (premiumLicenseServerDown
 	// says the same at apply); "status is unknown" and "issue" are bad verdicts at apply
 	// (premiumLicenseBad) and had no cause here
@@ -378,7 +380,7 @@ var dcPatterns = []dcPat{
 		En: "the route drops most of its raw TCP frames", Fa: "مسیر بیشتر بسته‌های TCP خامش را دور می‌ریزد"},
 	{Code: "heartbeat", Re: regexp.MustCompile(`(?i)heartbeat timeout`),
 		En: "the cores on the two servers stopped hearing each other (heartbeat timeout)", Fa: "هسته‌های دو سرور دیگر صدای هم را نمی‌شنوند (heartbeat timeout)"},
-	{Code: "dial_timeout", Re: regexp.MustCompile(`(?i)i/o timeout|dial \w+ [^ ]+: (connect: )?(connection )?timed out|connection timed out|context deadline exceeded`),
+	{Code: "dial_timeout", Re: regexp.MustCompile(`(?i)i/o timeout|control channel[^:]*: .*: timeout$|dial \w+ [^ ]+: (connect: )?(connection )?timed out|connection timed out|context deadline exceeded`),
 		En: "its connections to the other server time out", Fa: "اتصال‌هایش به سرور دیگر تایم‌اوت می‌شود"},
 	{Code: "refused", Re: regexp.MustCompile(`(?i)connection refused`),
 		En: "the other server refuses its connections", Fa: "سرور دیگر اتصال‌هایش را رد می‌کند"},
@@ -631,12 +633,9 @@ func dcClassify(in *dcInput) *dcResult {
 			fmt.Sprintf("%s: سرور پروب سوییچر روی پورت %d گوش نمی‌دهد — بررسی همه‌ی مسیرها به همین دلیل رد می‌شود، نه به خاطر خود مسیر", in.KH.nameFa(), in.ProbePort),
 			"re-apply the tunnel (it reinstalls the probe server)", "تانل را دوباره اعمال کنید (سرور پروب را دوباره نصب می‌کند)", false)
 	}
-	if in.IR.Fwd == 0 {
-		return res("iran", "fwd_down",
-			fmt.Sprintf("%s: the path doesn't listen on its check port %d — the %s runs without its port forwards", in.IR.name(), in.FwdPort, core),
-			fmt.Sprintf("%s: مسیر روی پورت بررسی‌اش (%d) گوش نمی‌دهد — %s بدون فورواردهایش اجرا می‌شود", in.IR.nameFa(), in.FwdPort, coreFa),
-			actRestartEn, actRestartFa, true)
-	}
+	// (a missing check port is named after step 3: a reverse core such as BackPack opens its
+	// forwards only once the other server's core has connected, so on a route that drops
+	// that connection "no forwards" is the result, and a restart of the core cures nothing)
 
 	// 3. the connection between the cores
 	isLocal := func(a string) bool {
@@ -758,6 +757,12 @@ func dcClassify(in *dcInput) *dcResult {
 				fmt.Sprintf("%s: اتصال‌های %s به %s سمت خودش باز است، ولی %s هیچ‌کدام را نمی‌بیند — چیزی در مسیر (پراکسی شفاف یا NAT) آن‌ها را می‌گیرد", cli.nameFa(), coreFa, targetFa, lis.WhereFa),
 				actRouteEn, actRouteFa, false, ev...)
 		}
+	}
+	if in.IR.Fwd == 0 {
+		return res("iran", "fwd_down",
+			fmt.Sprintf("%s: the path doesn't listen on its check port %d — the %s runs without its port forwards", in.IR.name(), in.FwdPort, core),
+			fmt.Sprintf("%s: مسیر روی پورت بررسی‌اش (%d) گوش نمی‌دهد — %s بدون فورواردهایش اجرا می‌شود", in.IR.nameFa(), in.FwdPort, coreFa),
+			actRestartEn, actRestartFa, true)
 	}
 
 	// 4. L3 paths: the interface, packets sent and received, the inner address

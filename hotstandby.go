@@ -85,6 +85,16 @@ func pathTunnel(t *Tunnel, p HSPath) *Tunnel {
 					delete(opts[p.Method], k)
 				}
 			}
+			// a transport or carrier that exists on IPv4 only is the IPv4 path's choice: the
+			// same method's IPv6 path runs on the method's default instead of never building
+			// (and instead of making the option itself unsaveable while that path runs)
+			if p.Family == "v6" {
+				for k, v4only := range map[string][]string{"transport": {"pck", "xdi"}, "carrier": {"pck", "sni", "xdi"}} {
+					if strings.HasPrefix(m.ID, "bp") && methodField(m, k) != nil && inList(v4only, opts[p.Method][k]) {
+						delete(opts[p.Method], k)
+					}
+				}
+			}
 		}
 	}
 	if len(p.Opts) > 0 {
@@ -1753,12 +1763,12 @@ func (a *App) hsAddJob(t *Tunnel, mid, fam string, standby bool) (*Job, error) {
 			j.finish("ok")
 			return
 		}
-		if m := methodByID[mid]; m != nil && m.Warmup > 0 {
+		if m := methodByID[mid]; m != nil && methodWarmup(m, t) > 0 {
 			// a path that takes users in its first seconds would hang their connections
-			j.log("%s needs %d s after its start before it carries traffic well — waiting before the users move", p.label(), m.Warmup)
+			j.log("%s needs %d s after its start before it carries traffic well — waiting before the users move", p.label(), methodWarmup(m, t))
 			select {
 			case <-ctx.Done():
-			case <-time.After(time.Duration(m.Warmup) * time.Second):
+			case <-time.After(time.Duration(methodWarmup(m, t)) * time.Second):
 			}
 		}
 		msg, err := a.hsPinTo(ctx, t, mid+"|"+fam)
