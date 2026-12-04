@@ -235,6 +235,9 @@ func (s *Server2) igAction(w http.ResponseWriter, r *http.Request) {
 				if gemHomeRouteBad(x, c.args[1], c.args[2]) {
 					err = errors.New(igLabel(x) + ": " + gemHomeRefusal)
 				}
+				if err == nil && s.app.igNoWarpBad(x.ID, c.args[1], c.args[2]) {
+					err = errors.New(igLabel(x) + ": " + igNoWarpRefusal)
+				}
 			}
 		}
 		if err == nil && act == "set" && len(c.args) == 3 && c.args[1] == "gall" {
@@ -348,8 +351,12 @@ func (s *Server2) igEnable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wasOn := x.Igproxy
+	twin := false // the machine is already on the page under another entry (igtwin.go)
 	_ = s.app.store.Update(func(st *State) error {
 		if y := s.app.store.serverLocked(st, in.ID); y != nil {
+			if in.On && !wasOn {
+				twin = igTwinAdopt(st, in.ID)
+			}
 			y.Igproxy = in.On
 		}
 		return nil
@@ -384,7 +391,11 @@ func (s *Server2) igEnable(w http.ResponseWriter, r *http.Request) {
 			s.app.igForget(in.ID)
 			out("not added: fix the above and add it again")
 		} else if ok {
-			if !wasOn {
+			if !wasOn && twin {
+				// its pins, marks and WARPs are the ones already set for this machine; only
+				// the entry that drives it acts (igtwin.go)
+				out("-> this machine is already on the page under another name: its settings and pins are kept")
+			} else if !wasOn {
 				s.app.igAutoStart(ctx, x, out)
 			}
 			out(x.Name + " added")

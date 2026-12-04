@@ -23,12 +23,35 @@ func igNoWarpOn(recs map[string]*IgAutoSvc, svc string) bool {
 	return rec != nil && rec.NoWarp
 }
 
-// igNoWarpBad: a route change that would put a marked service on a WARP.
+// igNoWarpBad: a route change that would put a marked service on a WARP. svc "ALL" (the agent's
+// "route ALL …") moves every service, the marked ones too.
 func (a *App) igNoWarpBad(srvID, svc, via string) bool {
 	if !igIsWarp(strings.TrimSuffix(strings.TrimSpace(via), "+")) {
 		return false
 	}
-	return igNoWarpOn(a.igSvcRecs(srvID), svc)
+	recs := a.igSvcRecs(srvID)
+	if strings.EqualFold(strings.TrimSpace(svc), "ALL") {
+		for k := range igNoWarpSvcs {
+			if igNoWarpOn(recs, k) {
+				return true
+			}
+		}
+		return false
+	}
+	return igNoWarpOn(recs, svc)
+}
+
+// igNoWarpClear: what setting the mark does to the automatic record. A WARP the ladder had picked
+// (Cur) or wants back (Want) is forgotten, so neither "back on the preferred exit" nor the stray
+// restore can put the service on a WARP again (2026-12-04 bug hunt: Want=direct, Cur=warp6 sent a
+// marked Google back to WARP two checks later).
+func igNoWarpClear(s *IgAutoSvc) {
+	if igIsWarp(s.Cur) {
+		s.Cur, s.Why, s.Since, s.Next, s.Tries = "", "", 0, 0, 0
+	}
+	if igIsWarp(s.Want) {
+		s.Want = ""
+	}
 }
 
 // igNoWarpLadder leaves the WARP steps out of a marked service's ladder.

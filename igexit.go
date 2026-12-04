@@ -758,6 +758,10 @@ func (a *App) igExSet(ctx context.Context, srv *Server, svc, via string) (string
 	if gemHomeRouteBad(srv, svc, via) || (gemIsHome(srv) && via == "direct") {
 		return "", nil, fmt.Errorf("not on the panel host's own IP")
 	}
+	// every automatic move (ladder, stray restore, back on the preferred exit) passes here
+	if a.igNoWarpBad(srv.ID, svc, via) {
+		return "", nil, fmt.Errorf("%s", igNoWarpWhy)
+	}
 	if err := a.igSvcRoute(ctx, srv, map[string]string{svc: via}); err != nil {
 		return "", nil, err
 	}
@@ -1088,6 +1092,14 @@ func (a *App) igExBack(ctx context.Context, srv *Server, svc string, rec IgAutoS
 		a.push(fmt.Sprintf("🔀 %s: %s back on %s%s (it passes again; was on %s)", igLabel(srv), name, igRouteWord(rec.Want), where, igRouteWord(rec.Cur)))
 		return
 	}
+	if a.igNoWarpBad(srv.ID, svc, rec.Cur) {
+		// the exit the ladder had picked is a WARP and the service has been marked since: not
+		// back onto it. It stays where it is; the next check reads it and climbs the ladder
+		// (without WARPs) if it fails.
+		a.igAutoPut(srv.ID, svc, igNoWarpClear)
+		a.igAutoLog(srv, svc, "info", fmt.Sprintf("%s: %s still fails, but not back on %s: %s", name, igRouteWord(rec.Want), igRouteWord(rec.Cur), igNoWarpWhy))
+		return
+	}
 	if e := a.igSvcRoute(ctx, srv, map[string]string{svc: rec.Cur}); e != nil { // must not stay on the failing exit
 		time.Sleep(igExSettle)
 		if e = a.igSvcRoute(ctx, srv, map[string]string{svc: rec.Cur}); e != nil {
@@ -1142,7 +1154,7 @@ func (a *App) igExRelay(ctx context.Context, srv *Server, svc string, run *igExR
 		}
 		infs[d.ID] = a.igInfo(ctx, d)
 	}
-	for _, c := range igExRelayCands(srv, donors, infs, svc) {
+	for _, c := range igExRelayCands(srv, donors, infs, svc, igNoWarpOn(a.igSvcRecs(srv.ID), svc)) {
 		key := fmt.Sprintf("%s:%d", c.D.IPv4, c.Port)
 		if run.skip[key] || run.probes >= igExRelayProbeMax || ctx.Err() != nil {
 			continue
@@ -1205,8 +1217,10 @@ type igExCand struct {
 
 // igExRelayCands: the donor exits for srv in the order they are tried - the donors of srv's own
 // country first, then Europe, then the rest; per donor its own IP, then its users' route (left
-// out when the donor's own route for svc is a relay, or its routes are not known).
-func igExRelayCands(srv *Server, donors []*Server, infs map[string]map[string]string, svc string) []igExCand {
+// out when the donor's own route for svc is a relay, or its routes are not known, or - for a
+// service marked "WARP refuses signed-in users" here (marked) - when the donor's route for it is
+// a WARP: through that relay the users would leave on the donor's WARP).
+func igExRelayCands(srv *Server, donors []*Server, infs map[string]map[string]string, svc string, marked bool) []igExCand {
 	rank := func(x *Server) int {
 		switch {
 		case strings.EqualFold(x.Country, srv.Country):
@@ -1228,7 +1242,7 @@ func igExRelayCands(srv *Server, donors []*Server, infs map[string]map[string]st
 		out = append(out, igExCand{d, gemRelayPort + 1})
 		dinf := infs[d.ID]
 		route := dinf[strings.ToLower(svc)]
-		if route == "" || route == "off" {
+		if route == "" || route == "off" || (marked && igIsWarp(route)) {
 			continue
 		}
 		if n, err := strconv.Atoi(strings.TrimPrefix(route, "proxy")); err == nil && strings.HasPrefix(route, "proxy") {
