@@ -313,7 +313,10 @@ func (a *App) premiumLicenseNote(ctx context.Context, t *Tunnel, reason string) 
 	if h == nil {
 		return ""
 	}
-	out, _ := h.Run(ctx, "journalctl -u "+unitName(t)+" -n 200 --no-pager -o cat 2>/dev/null | sed 's/\\x1b\\[[0-9;]*m//g' | grep -i -E 'licen[cs]e is valid|"+premiumLicenseBad+"' | tail -1 | grep -viE 'licen[cs]e is valid' | sed 's/^.*\\] *//'", nil)
+	// the current run only (as premiumLicenseCheck): a verdict of an earlier start was shown
+	// for a link that is down for another reason, and nothing ever superseded it
+	u := unitName(t)
+	out, _ := h.Run(ctx, "inv=$(systemctl show -p InvocationID --value "+u+" 2>/dev/null); { if [ -n \"$inv\" ]; then journalctl _SYSTEMD_INVOCATION_ID=$inv -n 200 --no-pager -o cat 2>/dev/null; else journalctl -u "+u+" -n 200 --no-pager -o cat 2>/dev/null; fi; } | sed 's/\\x1b\\[[0-9;]*m//g' | grep -i -E 'licen[cs]e is valid|"+premiumLicenseBad+"' | tail -1 | grep -viE 'licen[cs]e is valid' | sed 's/^.*\\] *//'", nil)
 	if l := strings.TrimSpace(lastLine(out)); l != "" {
 		return " — Backhaul Premium license: " + l
 	}

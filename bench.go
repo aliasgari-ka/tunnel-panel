@@ -1138,6 +1138,9 @@ func (a *App) routeOpts(t *Tunnel, mid, fam string) map[string]string {
 			if t.manualOpt(mid, k) {
 				continue // set by hand: the benchmark's pick never replaces it
 			}
+			if mid == "premium" && k == "mode" && t.manualOpt(mid, "profile") {
+				continue // an IPX carrier chosen by hand is unused in any other mode
+			}
 			cur := t.Options[mid][k]
 			if f := methodField(m, k); cur == "" || (f != nil && cur == f.Default) {
 				out[k] = v

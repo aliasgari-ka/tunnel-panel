@@ -148,6 +148,31 @@ func hsForwarderOK(t *Tunnel) bool {
 	return true
 }
 
+// hsRouteOptsForward: the benchmark's options ro would turn path p of t from an L3 path into
+// a port forwarder (Premium: ipx -> tcpmux) on a tunnel whose ports a forwarder can't take
+// (a range, or more than 18). hsMethodOK and hsCandidateBase judge the method by the tunnel's
+// own options, so such a path was built with a REDIRECT rule iptables refuses ("2000-2010").
+func hsRouteOptsForward(t *Tunnel, p HSPath, ro map[string]string) bool {
+	m := methodByID[p.Method]
+	if m == nil || hsForwarderOK(t) {
+		return false
+	}
+	now := pathTunnel(t, p).Options[m.ID]
+	if !benchIsL3(m, now) {
+		return false
+	}
+	with := map[string]string{}
+	for k, v := range ro {
+		with[k] = v
+	}
+	for k, v := range now {
+		if _, set := p.Opts[k]; set || t.manualOpt(m.ID, k) {
+			with[k] = v // what is already on the path, or set by hand, wins over ro
+		}
+	}
+	return !benchIsL3(m, with)
+}
+
 // hsMethodOK: m can be the chosen (first) path of a hot-standby tunnel. A port forwarder there
 // is held to the same rule as a standby path: the selector REDIRECTs single ports to internal
 // ones (50000+index*20+n, the probe at +19), so a range never gets a valid rule and a 19th
@@ -254,7 +279,13 @@ func (a *App) hsPlan(t *Tunnel, mid, fam string) []HSPath {
 		}
 		for i := range out {
 			if i == 0 {
+				// the chosen path keeps its own options too: the carrier the automatic
+				// switch moved it to was dropped here, so every Apply put it back on the
+				// carrier the route drops
 				out[i].Index = t.Index
+				if p, ok := have[out[i].Method+"|"+out[i].Family]; ok {
+					out[i].Opts = p.Opts
+				}
 				continue
 			}
 			if p, ok := have[out[i].Method+"|"+out[i].Family]; ok && p.Index != 0 && p.Index != t.Index {
@@ -286,6 +317,9 @@ func (a *App) hsPlan(t *Tunnel, mid, fam string) []HSPath {
 	_ = a.store.Update(func(*State) error {
 		for i := range t.Paths {
 			if i >= len(ro) || len(ro[i]) == 0 {
+				continue
+			}
+			if hsRouteOptsForward(t, t.Paths[i], ro[i]) {
 				continue
 			}
 			opts := map[string]string{}
