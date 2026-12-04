@@ -513,6 +513,7 @@ func (a *App) apply(t *Tunnel, mid string, keep bool) (*Job, error) {
 				return nil
 			})
 		}
+		a.learnArch(ctx, m, t, irHost, khHost)
 		j.log("building %s config", m.Title)
 		irP, khP, err := a.build(m, t, srv)
 		if err != nil {

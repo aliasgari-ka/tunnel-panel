@@ -393,6 +393,7 @@ func (a *App) hsUpdatePathsRun(ctx context.Context, j *Job, t *Tunnel, drop, add
 		pt, pm := pathTunnel(t, p), methodByID[p.Method]
 		j.log("== adding %s ==", p.label())
 		err := func() error {
+			a.learnArch(ctx, pm, t, ir, kh)
 			irP, khP, err := a.build(pm, pt, srv)
 			if err != nil {
 				return err

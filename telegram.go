@@ -649,7 +649,7 @@ func (b *Bot) tunnelIcon(t *Tunnel) string {
 
 func shortMethod(id string) string {
 	return map[string]string{"golden": "Golden", "icmp": "ICMP", "premium": "Premium", "premium1": "Premium v1", "backhaul": "Backhaul", "frp": "FRP", "paqet": "Paqet",
-		"bp_reverse": "BackPack", "bp_l3": "BackPack L3", "bp_multi": "BackPack multi", "bp_pckfec": "BackPack FEC", "bp_pckturbo": "BackPack turbo", "bp2_reverse": "BackPack v2", "bp2_rpck": "BackPack v2 PCK", "bp2_pck": "BackPack v2 direct PCK", "direct6": "ip6gre", "ipsec6": "IPsec", "espsk": "IPsec-SK", "wg": "WireGuard", "gre": "GRE", "spoof": "Spoof"}[id]
+		"bp_reverse": "BackPack", "bp_l3": "BackPack L3", "bp_multi": "BackPack multi", "bp_pckfec": "BackPack FEC", "bp_pckturbo": "BackPack turbo", "bp2_reverse": "BackPack v2", "bp2_rpck": "BackPack v2 PCK", "bp2_pck": "BackPack v2 direct PCK", "direct6": "ip6gre", "ipsec6": "IPsec", "espsk": "IPsec-SK", "wg": "WireGuard", "gre": "GRE", "spoof": "Spoof", "tpk": "TP", "tpk_rev": "TP Reverse"}[id]
 }
 
 func (b *Bot) tunnelList(sc string) string {
@@ -661,7 +661,11 @@ func (b *Bot) tunnelList(sc string) string {
 			}
 			label := b.tunnelIcon(t) + " " + t.Name
 			if t.Active != "" {
-				label += " · " + shortMethod(t.Active) + " " + t.Family
+				sm := shortMethod(t.Active)
+				if sm == "" {
+					sm = methodTitle(t.Active) // a method without a short name still gets named
+				}
+				label += " · " + sm + " " + t.Family
 			}
 			rows = append(rows, []ikey{{Text: label, Data: "t:" + t.ID}})
 		}
