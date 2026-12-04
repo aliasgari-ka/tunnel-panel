@@ -418,7 +418,7 @@ func igExLadder(svc string, srv *Server, inf map[string]string, route string) []
 	if !home {
 		add("direct")
 	}
-	if strings.TrimSpace(srv.IPv6) != "" {
+	if strings.TrimSpace(srv.IPv6) != "" && !home { // the home /64 is the test account's (gemhome.go)
 		add("ipv6")
 	}
 	if warps {
@@ -669,8 +669,8 @@ func (a *App) igExCheck(ctx context.Context, srv *Server) bool {
 		if route == "" || (recs[k] != nil && recs[k].Off) {
 			continue
 		}
-		if gemIsHome(srv) && route == "direct" {
-			continue // the guard (gemhome.go) moves it off the test account's IP
+		if gemIsHome(srv) && gemHomeExitRoute(route) {
+			continue // the guard (gemhome.go) moves it off the test account's network
 		}
 		svcs = append(svcs, k)
 	}
@@ -756,7 +756,7 @@ func (a *App) igExCheck(ctx context.Context, srv *Server) bool {
 func (a *App) igExSet(ctx context.Context, srv *Server, svc, via string) (string, *igExRead, error) {
 	fresh := strings.HasSuffix(via, "+")
 	via = strings.TrimSuffix(via, "+")
-	if gemHomeRouteBad(srv, svc, via) || (gemIsHome(srv) && via == "direct") {
+	if gemHomeRouteBad(srv, svc, via) || (gemIsHome(srv) && gemHomeExitRoute(via)) {
 		return "", nil, fmt.Errorf("not on the panel host's own IP")
 	}
 	// every automatic move (ladder, stray restore, back on the preferred exit) passes here

@@ -24,6 +24,13 @@ func TestGemHomeRouteBad(t *testing.T) {
 		{home, "ALL", "direct", true},
 		{home, "GOOGLE", "warp6", false},
 		{home, "IG", "direct", false},
+		// the home /64 is the account's too (2026-12-04: users' Google there made it Iran)
+		{home, "GOOGLE", "ipv6", true},
+		{home, "YTM", "ipv6", true},
+		{home, "YTM", "direct", true},
+		{home, "ALL", "ipv6", true},
+		{home, "IG", "ipv6", false},
+		{other, "GOOGLE", "ipv6", false},
 		{other, "GOOGLE", "direct", false},
 		{nil, "GOOGLE", "direct", false},
 	} {
@@ -42,6 +49,12 @@ func TestGemHomeRisk(t *testing.T) {
 	}
 	if !strings.Contains(gemHomeRisk(map[string]string{"google": "direct"}), "GOOGLE=direct") {
 		t.Fatal("direct not flagged")
+	}
+	if !strings.Contains(gemHomeRisk(map[string]string{"google": "ipv6"}), "GOOGLE=ipv6") {
+		t.Fatal("ipv6 not flagged")
+	}
+	if !strings.Contains(gemHomeRisk(map[string]string{"google": "warp6", "ytm": "ipv6"}), "YTM=ipv6") {
+		t.Fatal("YouTube Music on the home /64 not flagged")
 	}
 	now := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
 	gemHomeSeen("users on the account's IP", now)
@@ -133,10 +146,10 @@ func TestGbrowserAdminOnlyAndFramedBySelf(t *testing.T) {
 	}
 }
 
-// The guard puts the home server's users' Google on its own IPv6 (Gemini refused its WARPs on
-// 2026-11-13), on warp6 only when the server has no IPv6.
+// The guard puts the home server's users' Google on a WARP, never on the host's own IPv6: that
+// /64 carries the test account (2026-12-04).
 func TestGemHomeSafeVia(t *testing.T) {
-	if v := gemHomeSafeVia(&Server{IPv4: gemHomeHost(), IPv6: "2a0a:4cc0:c0:2253::1"}); v != "ipv6" {
+	if v := gemHomeSafeVia(&Server{IPv4: gemHomeHost(), IPv6: "2a0a:4cc0:c0:2253::1"}); v != "warp6" {
 		t.Fatalf("with IPv6: %s", v)
 	}
 	if v := gemHomeSafeVia(&Server{IPv4: gemHomeHost()}); v != "warp6" {

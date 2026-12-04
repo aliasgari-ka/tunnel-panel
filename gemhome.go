@@ -31,16 +31,31 @@ import (
 	"time"
 )
 
-// gemHomeSafeVia: where the home server's users' Google goes instead. Its own IPv6 when it has
-// one: the agent spreads Google over random addresses of the /64, none of them the account's
-// IPv4. Not a WARP: on 2026-11-13 Gemini refused every WARP exit of the panel host (IPv4
-// 104.28.193.116 and the Frankfurt IPv6 ones; the signed-out app never said where it places
-// them) while the host's own IPv6 opened it (Google: Germany, .de). warp6 only without IPv6.
+// gemHomeSafeVia: where the home server's users' Google goes instead: a WARP (IPv6). Until
+// 2026-12-04 it was the host's own IPv6 when it had one - but since 2026-11-25 the test account
+// itself goes out from that /64 (gemhomev6.go), and the users' Google there (GOOGLE on ipv6 until
+// 12-01, "Google places the users in Tehran Province, Iran") taught Google the whole /64 is Iran:
+// on 12-04 every address of it read IR, the account's included, and Gemini refused the account.
+// Other servers' /64s of the same provider read DE / US.
 func gemHomeSafeVia(s *Server) string {
-	if s != nil && strings.TrimSpace(s.IPv6) != "" {
-		return "ipv6"
-	}
 	return "warp6"
+}
+
+// gemHomeExitRoute: a route of the home server that leaves from the test account's own network:
+// its IPv4 (direct) or its IPv6 /64 (ipv6, the agent's random addresses of the same /64).
+func gemHomeExitRoute(via string) bool {
+	via = strings.TrimSuffix(strings.TrimSpace(via), "+")
+	return via == "direct" || via == "ipv6"
+}
+
+// gemHomeGoogleSvc: the services whose traffic is Google's (YouTube Music is Google too: Google
+// places a network by every Google account it sees there).
+func gemHomeGoogleSvc(svc string) bool {
+	switch strings.ToUpper(strings.TrimSpace(svc)) {
+	case "GOOGLE", "YTM", "ALL":
+		return true
+	}
+	return false
 }
 
 // gemHomeHost is the IPv4 of the server the test account lives on (the panel host). The account
@@ -58,11 +73,10 @@ func gemIsHome(s *Server) bool {
 
 // gemHomeRouteBad: a route change that would put users' Google on the test account's IP.
 func gemHomeRouteBad(s *Server, svc, via string) bool {
-	svc = strings.ToUpper(strings.TrimSpace(svc))
-	return gemIsHome(s) && (svc == "GOOGLE" || svc == "ALL") && strings.TrimSpace(via) == "direct"
+	return gemIsHome(s) && gemHomeGoogleSvc(svc) && gemHomeExitRoute(via)
 }
 
-const gemHomeRefusal = "the panel host's own IP is the Google test account's exit: its users' Google may not leave from it (Google signs the account out) — pick ipv6, warp6, warp or a proxy"
+const gemHomeRefusal = "the panel host's own IPv4 and IPv6 are the Google test account's exit: its users' Google and YouTube Music may not leave from them (Google signs the account out, or places the whole network in Iran) — pick warp6, warp or a proxy"
 
 // gemHomeOptBad: a setting that would put users' Google on the test account's IP.
 func gemHomeOptBad(s *Server, k, v string) bool {
@@ -74,8 +88,11 @@ const gemHomeOptRefusal = "on the panel host \"All of Google\" stays on: otherwi
 // gemHomeRisk: what the home server's info says is wrong ("" = nothing).
 func gemHomeRisk(inf map[string]string) string {
 	var why []string
-	if inf["google"] == "direct" {
-		why = append(why, "the panel host's users' Google went out through the test account's own IP ("+gemHomeHost()+", route GOOGLE=direct): Google saw the account among many strangers' traffic")
+	if gemHomeExitRoute(inf["google"]) {
+		why = append(why, "the panel host's users' Google went out through the test account's own network (route GOOGLE="+inf["google"]+"): Google saw the account among many strangers' traffic")
+	}
+	if gemHomeExitRoute(inf["ytm"]) {
+		why = append(why, "the panel host's users' YouTube Music went out through the test account's own network (route YTM="+inf["ytm"]+"): Google places that network by the Iranian accounts it sees there")
 	}
 	if inf["gall"] == "OFF" {
 		why = append(why, "the panel host's users' other Google (Gmail, Search, google.de, YouTube sign-in: everything outside Gemini's list) went out through the test account's own IP ("+gemHomeHost()+", \"All of Google\" off): Google saw the account among strangers' Google sessions")
@@ -127,8 +144,10 @@ func (a *App) gemHomeGuard(ctx context.Context) string {
 	}
 	gemHomeSeen(why, time.Now())
 	var fix [][]string
-	if inf["google"] == "direct" {
-		fix = append(fix, []string{"route", "GOOGLE", gemHomeSafeVia(home)})
+	for _, k := range []string{"GOOGLE", "YTM"} {
+		if gemHomeExitRoute(inf[strings.ToLower(k)]) {
+			fix = append(fix, []string{"route", k, gemHomeSafeVia(home)})
+		}
 	}
 	if inf["gall"] == "OFF" {
 		fix = append(fix, []string{"set", "gall", "on"})
@@ -136,7 +155,7 @@ func (a *App) gemHomeGuard(ctx context.Context) string {
 	var done, failed []string
 	for _, args := range fix {
 		rc, out := a.igRun(ctx, home, args, "", 180, nil)
-		what := "GOOGLE → " + gemHomeSafeVia(home)
+		what := args[1] + " → " + gemHomeSafeVia(home)
 		if args[0] == "set" {
 			what = "All of Google → on"
 		}
