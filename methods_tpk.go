@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -36,6 +37,16 @@ func init() {
 const (
 	tpkBin          = "/opt/tpk/tpk-agent"
 	tpkMaxForwarded = 400
+	// tpkRevWorkers: the ready connections TP Reverse keeps by default. The vendor's 128
+	// made every waiting path cost CPU for nothing: measured 2026-12-04 (private test bed,
+	// Iran role native on xe108-kharej, foreign role on usa-kharej under qemu and on Turkey
+	// native), an idle path took 1.5 % of a core emulated and 0.4 % on the Iran side with
+	// 128, 0.3 % / 0.1 % with 32, 0.1 % / 0 with 8 — live, six such paths held 10 % of a core
+	// on one Iran server. Throughput was the same with all three, and 200 connections opened
+	// at once through a pool of 8 all got through: the pool only saves a new connection its
+	// handshake, it is no limit.
+	tpkRevWorkers   = "32"
+	tpkRevMaxLinks  = 4096 // ready connections Iran's TP Reverse accepts (the "workers" range stays under it)
 )
 
 var tpkArt = Artifact{Name: "tpk-agent", Asset: "tpk-agent", Dest: tpkBin, Mode: 0o755}
@@ -49,13 +60,13 @@ var methodTPK = &Method{
 	Helper:     "tpk-agent",
 	HelperArch: "amd64",
 	Fields: []Field{
-		{Key: "transport", Label: "Transport", Type: "select", Default: "tls", Options: []string{"tls", "raw", "wss", "h2", "udp"}},
+		{Key: "transport", Label: "Transport", Type: "select", Default: "tls", Options: []string{"tls", "raw", "wss", "h2", "udp"}, Help: "tls costs the least traffic and CPU; wss takes about 1.4x and h2 about 1.9x its CPU and they add 11-13 % traffic"},
 		{Key: "port", Label: "Tunnel port", Type: "number", Default: "", Help: "port Iran listens on for the foreign server (blank = auto, unique per tunnel)"},
 		{Key: "cipher", Label: "Cipher", Type: "select", Default: "chacha", Options: []string{"chacha", "aes"}},
 		{Key: "cc", Label: "Congestion control", Type: "select", Default: "bbr", Options: []string{"bbr", "cubic"}},
 		{Key: "procs", Label: "Processes", Type: "number", Default: "2"},
 		{Key: "sessions", Label: "Sessions", Type: "number", Default: "6", Help: "parallel connections the foreign server keeps to Iran"},
-		{Key: "pad_max", Label: "Max padding (bytes)", Type: "number", Default: "256", Advanced: true},
+		{Key: "pad_max", Label: "Max padding (bytes)", Type: "number", Default: "256", Help: "hides packet sizes on raw, wss and h2; tls ignores it. On raw it adds about 7 % traffic for web use and up to double for small packets (0 = none)", Advanced: true},
 		{Key: "rotate_min", Label: "Rotate sessions every (min)", Type: "number", Default: "30", Help: "0 = never", Advanced: true},
 		{Key: "path", Label: "Path (wss/h2)", Type: "text", Default: "/tp", Advanced: true},
 		{Key: "sni", Label: "SNI / Host", Type: "text", Default: "", Help: "blank = Iran's address", Advanced: true},
@@ -77,8 +88,8 @@ var methodTPKReverse = &Method{
 	HelperArch: "amd64",
 	Fields: []Field{
 		{Key: "port", Label: "Tunnel port", Type: "number", Default: "", Help: "blank = auto, unique per tunnel"},
-		{Key: "workers", Label: "Ready connections", Type: "number", Default: "128"},
-		{Key: "cc", Label: "Congestion control", Type: "select", Default: "bbr", Options: []string{"bbr", "cubic", ""}, Advanced: true},
+		{Key: "workers", Label: "Ready connections", Type: "number", Default: tpkRevWorkers, Help: "mutual-TLS connections the foreign server keeps open and waiting; each user connection takes one and a new one is dialled. More costs CPU while idle, on both servers"},
+		{Key: "cc", Label: "Congestion control", Type: "select", Default: "bbr", Options: []string{"bbr", "cubic"}, Advanced: true},
 	},
 	Build: buildTPKReverse,
 }
@@ -90,6 +101,14 @@ func tpkPairs(c *buildCtx) ([]portPair, error) {
 	}
 	if len(pairs) == 0 {
 		return nil, fmt.Errorf("TP needs at least one port")
+	}
+	// the core listens on the tunnel port and on every users' port on Iran: one port can't be both
+	if tp := c.Opt("port"); tp != "" {
+		for _, p := range pairs {
+			if p.listen == tp {
+				return nil, fmt.Errorf("tunnel port %s is one of this tunnel's own users' ports — choose another (blank = automatic)", tp)
+			}
+		}
 	}
 	return pairs, nil
 }
@@ -299,11 +318,11 @@ func buildTPKReverse(c *buildCtx) (ir, kh SidePlan, err error) {
 		return m
 	}
 	srv, cli := base(), base()
-	srv["mode"], srv["listen"], srv["max_links"] = "server", bracket(ipAny(c.T.Family))+":"+port, 4096
+	srv["mode"], srv["listen"], srv["max_links"] = "server", bracket(ipAny(c.T.Family))+":"+port, tpkRevMaxLinks
 	var workers int
 	fmt.Sscan(c.Opt("workers"), &workers)
 	if workers <= 0 {
-		workers = 128
+		fmt.Sscan(tpkRevWorkers, &workers)
 	}
 	cli["mode"], cli["remote"], cli["workers"] = "client", bracket(d.IRPub)+":"+port, workers
 	irCC, khCC := tpkNoCCIfEmulated(c, srv, cli)
@@ -426,6 +445,39 @@ if sysctl -n net.ipv4.tcp_available_congestion_control 2>/dev/null | grep -qw %[
   sysctl -q -w net.ipv4.tcp_congestion_control=%[1]s || true
 fi
 `, cc)
+}
+
+// learnArch reads the CPU of a server whose Arch isn't known yet, before a method with an
+// amd64-only core is built for it. The resource read fills Arch within about a minute of
+// adding a server; an apply inside that minute built TP's config as for a native core, with
+// "cc" in it, and under qemu the core then never connected (tpkNoCCIfEmulated) — the config
+// isn't rewritten when the arch arrives later.
+func (a *App) learnArch(ctx context.Context, m *Method, t *Tunnel, ir, kh Host) {
+	if m == nil || m.HelperArch == "" || t == nil {
+		return
+	}
+	for _, x := range []struct {
+		id string
+		h  Host
+	}{{t.ServerID, ir}, {t.ForeignID, kh}} {
+		if s := a.store.Server(x.id); x.h == nil || s == nil || s.Arch != "" {
+			continue
+		}
+		out, err := x.h.Run(ctx, "uname -m", nil)
+		arch := lastLine(out)
+		if err != nil || arch == "" || len(strings.Fields(arch)) != 1 {
+			continue
+		}
+		id := x.id
+		a.store.Update(func(st *State) error {
+			for _, s := range st.Servers {
+				if s.ID == id && s.Arch == "" {
+					s.Arch = arch
+				}
+			}
+			return nil
+		})
+	}
 }
 
 // emulatedAmd64 reports whether an amd64-only core runs emulated on s (nil = this panel

@@ -356,6 +356,14 @@ var dcPatterns = []dcPat{
 		En: "the TLS handshake between the servers fails (often Iran's filter breaking TLS to this address)", Fa: "دست‌دهی TLS بین دو سرور شکست می‌خورد (اغلب فیلتر ایران TLS به این آدرس را خراب می‌کند)"},
 	{Code: "tun", Strong: true, Re: regexp.MustCompile(`(?i)/dev/net/tun|(create|open|setup|allocate)\w* tun\w*.*(fail|error|denied|not permitted)|tun\w*: (no such device|operation not permitted|device or resource busy)|cannot (create|open) tun`),
 		En: "it can't create its tun interface", Fa: "نمی‌تواند رابط tun خودش را بسازد"},
+	// TP's amd64 core under qemu-x86_64 on an ARM server (provision.go): the wrapper's own
+	// line when no emulator is installed, qemu's line when the core dies in it, and the
+	// core's line when qemu refuses a socket option of its config (TCP_CONGESTION; seen
+	// live on usa-kharej as "reverse reconnect: invalid argument")
+	{Code: "emulator", Strong: true, Re: regexp.MustCompile(`no x86-64 emulator|qemu: uncaught target signal|qemu-x86_64(-static)?: .*(No such file|not found|Permission denied)`),
+		En: "the x86-64 emulator (qemu) this ARM server runs it under is missing or crashed", Fa: "شبیه‌ساز x86-64 (qemu) که روی این سرور ARM زیر آن اجرا می‌شود نصب نیست یا از کار افتاده است"},
+	{Code: "sockopt", Strong: true, Methods: []string{"tpk", "tpk_rev"}, Re: regexp.MustCompile(`(?i)(reconnect|session ended|dial.*): invalid argument$`),
+		En: "the emulator on this ARM server refuses a socket option from its config (invalid argument)", Fa: "شبیه‌ساز این سرور ARM یکی از تنظیمات سوکتِ کانفیگش را نمی‌پذیرد (invalid argument)"},
 	{Code: "binary", Strong: true, Re: regexp.MustCompile(`(?i)exec format error|status=203/EXEC|failed to execute|failed at step EXEC`),
 		En: "its program file is missing or can't run on this CPU", Fa: "فایل برنامه‌اش نیست یا روی این پردازنده اجرا نمی‌شود"},
 	{Code: "oom", Strong: true, Re: regexp.MustCompile(`(?i)cannot allocate memory|out of memory|oom-kill`),
@@ -599,6 +607,8 @@ func dcClassify(in *dcInput) *dcResult {
 		if p, l := keyLine(s, from); p != nil && p.Strong {
 			act, actFa, rs := actRestartEn, actRestartFa, true
 			switch p.Code {
+			case "emulator", "sockopt":
+				act, actFa, rs = "re-apply the tunnel: it reinstalls the emulator and rewrites the core's config for it", "تانل را دوباره اعمال کنید: شبیه‌ساز را دوباره نصب و کانفیگ هسته را برای آن بازنویسی می‌کند", false
 			case "auth", "config":
 				act, actFa, rs = "re-apply the tunnel so both servers get the same settings", "تانل را دوباره اعمال کنید تا هر دو سرور تنظیمات یکسان بگیرند", false
 			case "license":

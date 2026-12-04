@@ -470,6 +470,7 @@ func (a *App) optRebuildPaths(ctx context.Context, j *Job, srv *Server, ir, kh H
 		a.teardownPaths(ctx, ir, kh, from, []HSPath{p})
 		pt := pathTunnel(to, np)
 		err := func() error {
+			a.learnArch(ctx, m, to, ir, kh)
 			irP, khP, err := a.build(m, pt, srv)
 			if err != nil {
 				return err

@@ -262,7 +262,7 @@ func expandPortPairs(spec string, max int) ([]portPair, error) {
 			}
 			out = append(out, portPair{listen: strconv.Itoa(x), dst: strconv.Itoa(dst), host: host})
 			if len(out) > max {
-				return nil, fmt.Errorf("FRP supports at most %d forwarded ports per tunnel", max)
+				return nil, fmt.Errorf("more than %d forwarded ports in one tunnel", max)
 			}
 		}
 	}
