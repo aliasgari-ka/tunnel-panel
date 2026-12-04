@@ -4714,8 +4714,12 @@ function igtSvc(i, s) {
   if (s.k === 'RELAY') return igtRow('warn', 'Services through the users\' route', '', '', esc(s.why), `<button class="btn sm" data-igdo="deploy">Update agent</button>`);
   if (s.k === 'DNS') {
     // what a DNS-leak test (bash.ws) shows for the users' route: the exit IP and the resolvers that asked for its names
-    const det = `<span>Exit IP: <b>${esc(s.ip || '?')}</b></span><span>DNS: <b>${esc(s.loc || '?')}</b></span>`;
-    const btn = !s.ok || s.warn ? '<button class="btn sm" data-igdns="fix">Resolve on this server</button>' : s.mine ? moreMenu([{ label: 'Put the old DNS back', attr: 'data-igdns="undo"' }]) : '';
+    const det = `<span>Exit IP: <b>${esc(s.ip || '?')}</b></span><span>DNS: <b>${esc(s.loc || '?')}</b></span>`
+      + (s.ads ? `<span>Ads blocked: <b class="mono">${Number(s.ads).toLocaleString()}</b> domains</span>` : '');
+    // ad blocking lives on the server's own resolver: offered once the server answers names itself
+    const more = s.mine ? moreMenu([...(s.pin && s.ads ? [{ label: 'Stop blocking ads', attr: 'data-igads="off"' }] : []), { label: 'Put the old DNS back', attr: 'data-igdns="undo"' }]) : '';
+    const btn = !s.ok || s.warn ? '<button class="btn sm" data-igdns="fix">Resolve on this server</button>'
+      : (s.pin && !s.ads ? '<button class="btn sm" data-igads="on">Block ads</button>' : '') + more;
     return igtRow(!s.ok ? 'bad' : s.warn ? 'warn' : 'ok', 'DNS (leak test)', '', det, esc(s.why || ''), btn);
   }
   const g = s.k === 'IG' ? 'ig' : 'google', name = { IG: 'Instagram', GOOGLE: 'Google', GEMINI: 'Gemini' }[s.k] || s.k;
@@ -4772,6 +4776,7 @@ function igtHealthDraw() {
     ${h.err ? `<div class="mwarn" style="margin-top:8px">${esc(h.err)}</div>` : ''}`;
   $$('[data-sp1]', box).forEach(b => b.onclick = () => igtHeavy('speedtest', b.dataset.sp1));
   $$('[data-igdns]', box).forEach(b => b.onclick = () => igtDns(b.dataset.igdns === 'undo'));
+  $$('[data-igads]', box).forEach(b => b.onclick = () => igtAds(b.dataset.igads === 'on'));
 }
 // the DNS line's fix: unbound on the server answers its names and its users' DNS (one resolver in a leak test: the server itself); undo puts the old setting back
 async function igtDns(undo) {
@@ -4785,6 +4790,21 @@ async function igtDns(undo) {
     const r = await api('/igproxy/dns', undo ? { id, undo: true } : { id, fix: true });
     if (IGT.srv === id && IGT.h) IGT.h.svcs = IGT.h.svcs.filter(x => x.k !== 'DNS').concat([r.check]);
     toast(undo ? 'The old DNS setting is back' : r.verdict === 'ok' ? 'DNS is answered by the server itself' : 'Set, but the leak test still shows other resolvers');
+  } catch (e) { if (IGT.srv === id) IGT.err = e.message; }
+  IGT.busy = 0;
+  if (IG.cur && IG.cur.id === id && IG.tab === 'tools') igtHealthDraw();
+}
+async function igtAds(on) {
+  if (IGT.busy || !IG.cur) return;
+  const id = IG.cur.id;
+  if (!confirm(on ? L(`Block ads for every user of ${IG.cur.name}? Its resolver will refuse about 200 000 ad domains (fewer on a small server), so apps and pages can't load their ads. YouTube's in-video ads come from the same servers as the video and stay. DNS restarts once (a few seconds).`,
+      `تبلیغات برای همه کاربران ${IG.cur.name} بسته شود؟ DNS سرور حدود ۲۰۰ هزار دامنه تبلیغاتی را جواب نمی‌دهد (روی سرور کوچک کمتر)، پس برنامه‌ها و سایت‌ها تبلیغ‌شان را نمی‌گیرند. تبلیغ وسط ویدیوی یوتیوب از همان سرور ویدیو می‌آید و می‌ماند. DNS یک بار ری‌استارت می‌شود (چند ثانیه).`)
+    : L(`Stop blocking ads on ${IG.cur.name}?`, `بستن تبلیغات روی ${IG.cur.name} برداشته شود؟`))) return;
+  IGT.busy = Date.now(); IGT.err = ''; igtHealthDraw();
+  try {
+    const r = await api('/igproxy/dns', { id, ads: on ? 'on' : 'off' });
+    if (IGT.srv === id && IGT.h) IGT.h.svcs = IGT.h.svcs.filter(x => x.k !== 'DNS').concat([r.check]);
+    toast(r.msg || (on ? 'Ad blocking is on' : 'Ads are not blocked on this server any more'));
   } catch (e) { if (IGT.srv === id) IGT.err = e.message; }
   IGT.busy = 0;
   if (IG.cur && IG.cur.id === id && IG.tab === 'tools') igtHealthDraw();

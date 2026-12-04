@@ -62,6 +62,8 @@ type IgHCheck struct {
 	Loc  string `json:"loc,omitempty"`
 	Why  string `json:"why,omitempty"`
 	Mine bool   `json:"mine,omitempty"` // DNS: the panel's resolver entry is on the server
+	Pin  bool   `json:"pin,omitempty"`  // DNS: the server answers names itself (unbound), so ads can be blocked there
+	Ads  int    `json:"ads,omitempty"`  // DNS: ad domains its resolver refuses
 }
 
 // IgHealth is one server's "Run checks".
