@@ -58,6 +58,19 @@ const (
 	wpBadWait   = 30 * time.Minute // by day an account must have been broken this long before it is removed
 )
 
+// wpMax: the agent keeps at most this many WARP accounts (its WARP_MAX). Xray's balancer selector
+// matches tags by prefix, so with a 10th account "warp1" would also take warp10 - Google's own
+// WARPs in Instagram's pool. The panel never asks for more.
+const wpMax = 9
+
+// wpMinWarps: the agent's "minwarps" for this pool size (never above wpMax).
+func wpMinWarps(carry, spare int, used bool) int {
+	if !used {
+		return 0
+	}
+	return min(carry+spare, wpMax)
+}
+
 // wpTehran is the users' clock (Iran has no summer time since 2022).
 var wpTehran = time.FixedZone("Tehran", 3*3600+1800)
 
@@ -463,10 +476,7 @@ func (a *App) wpCheck(ctx context.Context, srv *Server) {
 	}
 
 	// 1. the size: the agent makes the missing accounts itself (rate-limited), never more
-	minw := 0
-	if used {
-		minw = carry + spare
-	}
+	minw := wpMinWarps(carry, spare, used)
 	var notes []string
 	if !hold {
 		if inf["minw"] != strconv.Itoa(minw) {
