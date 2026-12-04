@@ -414,7 +414,8 @@ var methodPremium = &Method{
 	// filtering drops; gre passes wherever Plain GRE does
 	// last, the modes over real TCP: they pass where only TCP does
 	Alts: func(string) []map[string]string {
-		return []map[string]string{{"profile": "gre"}, {"profile": "icmp"}, {"profile": "ipip"}, {"profile": "bip"}, {"profile": "udp"},
+		// (icmp is the last carrier tried: the benchmark keeps the first one that works)
+		return []map[string]string{{"profile": "gre"}, {"profile": "udp"}, {"profile": "ipip"}, {"profile": "bip"}, {"profile": "icmp"},
 			{"mode": "tcpmux"}, {"mode": "anytls"}}
 	},
 	Build: func(c *buildCtx) (ir, kh SidePlan, err error) {

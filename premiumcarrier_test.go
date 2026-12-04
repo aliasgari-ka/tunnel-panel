@@ -13,12 +13,14 @@ func TestPcNext(t *testing.T) {
 		hasGRE bool
 		want   string
 	}{
-		{"tcp", []string{"tcp"}, false, "icmp"},
-		{"icmp", []string{"tcp", "icmp"}, false, "udp"},
-		{"bip", []string{"tcp", "icmp", "udp", "ipip", "bip"}, true, ""}, // gre: the tunnel has a GRE path
-		{"bip", []string{"tcp", "icmp", "udp", "ipip", "bip"}, false, "gre"},
-		{"gre", []string{"icmp", "udp", "ipip", "bip", "gre"}, false, "tcp"}, // wraps round
-		{"", nil, false, "icmp"},                                             // an unknown value: from the default
+		{"tcp", []string{"tcp"}, false, "udp"},
+		{"udp", []string{"tcp", "udp"}, false, "ipip"},
+		{"bip", []string{"tcp", "udp", "ipip", "bip"}, true, "icmp"}, // gre: the tunnel has a GRE path
+		{"bip", []string{"tcp", "udp", "ipip", "bip"}, false, "gre"},
+		{"gre", []string{"tcp", "udp", "ipip", "bip", "gre"}, false, "icmp"}, // icmp only once every other failed
+		{"icmp", []string{"tcp", "udp", "ipip", "bip", "gre", "icmp"}, false, ""},
+		{"icmp", []string{"udp", "ipip", "bip", "gre", "icmp"}, false, "tcp"}, // wraps round
+		{"", nil, false, "udp"}, // an unknown value: from the default
 	}
 	for _, c := range cases {
 		if got := pcNext(c.cur, c.tried, c.hasGRE); got != c.want {
@@ -51,24 +53,24 @@ func TestPcPick(t *testing.T) {
 		t.Fatalf("not Premium: switched to %q", next)
 	}
 	path, cur, next, undo := a.pcPick(tn, p, drop)
-	if cur != "tcp" || next != "icmp" || path.Index != 57 {
-		t.Fatalf("first switch: %q -> %q (path %d), want tcp -> icmp", cur, next, path.Index)
+	if cur != "tcp" || next != "udp" || path.Index != 57 {
+		t.Fatalf("first switch: %q -> %q (path %d), want tcp -> udp", cur, next, path.Index)
 	}
 	if _, _, again, _ := a.pcPick(tn, p, drop); again != "" {
 		t.Fatalf("a second switch within pcGap: %q", again)
 	}
 	undo() // no job could start: the next hunt may try again
-	if _, _, again, _ := a.pcPick(tn, p, drop); again != "icmp" {
-		t.Fatalf("after undo: %q, want icmp", again)
+	if _, _, again, _ := a.pcPick(tn, p, drop); again != "udp" {
+		t.Fatalf("after undo: %q, want udp", again)
 	}
 
-	// the path now runs on icmp and the route drops that too: udp, never tcp again
-	_ = st.Update(func(*State) error { tn.Paths[1].Opts = map[string]string{"profile": "icmp"}; return nil })
+	// the path now runs on udp and the route drops that too: ipip, never tcp again
+	_ = st.Update(func(*State) error { tn.Paths[1].Opts = map[string]string{"profile": "udp"}; return nil })
 	a.healthMu.Lock()
 	a.dc.carrier["t1|premium|v4"].at = time.Now().Add(-pcGap - time.Minute)
 	a.healthMu.Unlock()
-	if _, cur, next, _ := a.pcPick(tn, p, &DownCause{Code: "l3_inner"}); cur != "icmp" || next != "udp" {
-		t.Fatalf("second switch: %q -> %q, want icmp -> udp", cur, next)
+	if _, cur, next, _ := a.pcPick(tn, p, &DownCause{Code: "l3_inner"}); cur != "udp" || next != "ipip" {
+		t.Fatalf("second switch: %q -> %q, want udp -> ipip", cur, next)
 	}
 
 	// set by hand: never changed

@@ -23,8 +23,10 @@ import (
 // hand (IPX carrier in the options form, OptsManual) is never changed. A carrier that failed
 // is not tried again for pcForget; once every one failed the path stays as it is.
 
-// pcOrder is the order the carriers are tried in.
-var pcOrder = []string{"tcp", "icmp", "udp", "ipip", "bip", "gre"}
+// pcOrder is the order the carriers are tried in. ICMP is the last resort: it was second, so
+// a path whose tcp carrier the route drops went straight to ICMP though udp, ipip or bip
+// would have passed too (the user's rule, 2026-12-04: ICMP only when nothing else works).
+var pcOrder = []string{"tcp", "udp", "ipip", "bip", "gre", "icmp"}
 
 const (
 	pcGap    = 20 * time.Minute // at most one switch per path in this time (the rebuild + a new hunt)
