@@ -142,6 +142,7 @@ func main() {
 	go app.memNightly()
 	go app.standbyTrim()
 	go app.premiumFilterSweep()
+	go app.premiumBackSweep()
 	go app.igImport()
 	go app.igAlertLoop()
 	go app.igAutoLoop()
