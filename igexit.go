@@ -109,7 +109,7 @@ var igExStarted = time.Now()
 var igExSvcs = []string{"GOOGLE", "YTM"}
 
 // Google offers no Gemini in these (the page's IG_GBAD)
-var igExNoGemini = map[string]bool{"ir": true, "ru": true, "cn": true, "by": true, "cu": true, "sy": true, "kp": true}
+var igExNoGemini = map[string]bool{"ir": true, "ru": true, "cn": true, "hk": true, "by": true, "cu": true, "sy": true, "kp": true}
 
 var (
 	igExDomRe   = regexp.MustCompile(`^(?:co|com)\.([a-z]{2})$`)
@@ -138,6 +138,12 @@ type igExRead struct {
 	// Colab: Google Colab's http code on the same route ("" = not read: an agent whose Google
 	// list does not carry Colab)
 	Colab string
+	// Nb: NotebookLM on the same route: "unsup" = Google sent the exit to its "location
+	// unsupported" page, "ok" = the page opened ("" = not read: an agent whose Google list does
+	// not carry notebook.google.com, or no answer). NotebookLM moved from notebooklm.google.com
+	// to notebook.google.com (2026-12); its country list is its own, and every Google verdict
+	// was Gemini's: an exit could read fine while NotebookLM was refused on it.
+	Nb string
 	// Place: where the signed-out Gemini app says Google places the users' exit ("Nuremberg,
 	// Germany"; "" = the test browser gave no place). It decides when it is there.
 	Place string
@@ -198,6 +204,9 @@ func igExVerdict(svc string, r *igExRead) (string, string) {
 		}
 		if r.Colab == "403" || r.Colab == "404" {
 			return "bad", "Google Colab refuses the IP (" + r.Colab + ")"
+		}
+		if r.Nb == "unsup" {
+			return "bad", "NotebookLM is not offered where Google places this exit (location unsupported)"
 		}
 		if r.Flag == "region" {
 			return "bad", "Gemini not offered there"
@@ -266,7 +275,16 @@ g(){ local r c d fl=- i k
   done
   d=$(grep -oE 'og[.]qtm[^"]*","[a-z.]{2,8}"' "$f" | head -1 | sed -E 's/.*"([a-z.]+)"$/\1/')
   [ "$fl" = captcha ] || ! grep -qsi "not supported in your country\|isn.\{1,6\}t currently supported\|not available in your country\|not available in your region" "$f" || fl=region
-  echo "X GOOGLE ${c:-000} ${d:--} $fl $(v6 GOOGLE) $(rt GOOGLE) $(cb) $(ga)"; }
+  echo "X GOOGLE ${c:-000} ${d:--} $fl $(v6 GOOGLE) $(rt GOOGLE) $(cb) $(ga) $(nb)"; }
+nb(){ local u i n=0  # NotebookLM: only where the agent sends its new host on Google's route by name
+  grep -q 'domain:notebook[.]google[.]com' /usr/local/bin/igproxy 2>/dev/null || { echo -; return; }
+  # refused = Google's redirect to "?location=unsupported"; twice, since one odd answer is not the exit's
+  for i in 1 2; do
+    u=$(curl -s -m 15 -L -A "$UA" $X -H 'Accept-Language: en-US,en;q=0.9' -o /dev/null -w '%%{http_code} %%{url_effective}' https://notebook.google.com/ 2>/dev/null)
+    case "$u" in *location=unsupported*) n=$((n+1));; 000*|"") ;; *) echo ok; return;; esac
+    sleep 2
+  done
+  [ $n = 2 ] && echo unsup || echo -; }
 ga(){ local x; x=$(cat /run/igproxy/gwarp_active 2>/dev/null); echo "${x:--}"; }  # Google's WARP now
 cb(){ local c i  # Colab: only where the agent sends it on Google's route
   grep -q 'domain:research[.]google[.]com' /usr/local/bin/igproxy 2>/dev/null || { echo -; return; }
@@ -368,6 +386,9 @@ func igExParse(lines []string) (map[string]*igExRead, bool) {
 		}
 		if len(f) > 8 && f[8] != "-" && igIsWarp(r.Route) {
 			r.Exit = f[8]
+		}
+		if len(f) > 9 && (f[9] == "ok" || f[9] == "unsup") {
+			r.Nb = f[9]
 		}
 		out[f[1]] = r
 	}
