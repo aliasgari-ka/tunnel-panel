@@ -719,7 +719,7 @@ else echo '"og.qtm","de"' > "$o"; echo -n "200 "; fi
 	}
 	run := func(sorry string) string {
 		nf := filepath.Join(dir, "n"+sorry)
-		sh := "UA=x; X=; f=$(mktemp); v6(){ echo -; }; rt(){ echo -; }; cb(){ echo -; }; ga(){ echo -; }\n" + gfn + "\ng; rm -f \"$f\"\n"
+		sh := "UA=x; X=; f=$(mktemp); v6(){ echo -; }; rt(){ echo -; }; cb(){ echo -; }; ga(){ echo -; }; nb(){ echo -; }\n" + gfn + "\ng; rm -f \"$f\"\n"
 		cmd := exec.Command("bash", "-c", sh)
 		cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "NFILE="+nf, "SORRY="+sorry)
 		out, err := cmd.CombinedOutput()
