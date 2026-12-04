@@ -668,10 +668,16 @@ func (a *App) igDeploy(ctx context.Context, srv *Server, out func(string)) bool 
 		out("!! copy failed: " + err.Error())
 		return false
 	}
+	was := a.igInfo(ctx, srv)["state"]
 	ictx, cancel := context.WithTimeout(ctx, 10*time.Minute)
-	_, _ = h.Run(ictx, "bash "+tmp+" install </dev/null; rc=$?; rm -f "+tmp+"; exit $rc", func(l string) { out(igClean(l)) })
+	_, rerr := h.Run(ictx, "bash "+tmp+" install </dev/null; rc=$?; rm -f "+tmp+"; exit $rc", func(l string) { out(igClean(l)) })
 	cancel()
+	a.igForget(srv.ID)
 	inf := a.igInfo(ctx, srv)
+	if why := igDeployBad(inf, sum, was, rerr); why != "" {
+		out(fmt.Sprintf("!! %s: %s (see above)", srv.Name, why))
+		return false
+	}
 	if inf["sum"] == sum {
 		out(fmt.Sprintf("OK - %s runs the new agent (%s)", srv.Name, sum))
 		return true
@@ -868,4 +874,24 @@ func (a *App) igImport() {
 			}
 		}
 	}
+}
+
+// igDeployBad: why an install that left the new script in place still failed ("" = it did not).
+// The installer puts the script in place first, then stops the old timers and rules, applies
+// and starts them again: an install that died in between (config refused, SSH cut, the
+// 10-minute limit) left the new sum on a server with no routing, and the sum alone read
+// "runs the new agent" - the night rollout's canary could not stop a broken script.
+// was = the server's state before the install: a router that was down before is not this
+// install's doing.
+func igDeployBad(inf map[string]string, sum, was string, rerr error) string {
+	if inf["sum"] != sum {
+		return "" // the caller reports it: still not the new agent
+	}
+	if inf["state"] == "DOWN" && was != "DOWN" {
+		return "the new agent is in place but its router is down after the install"
+	}
+	if rerr != nil && inf["state"] != "OK" {
+		return "the install did not finish: " + clipTo(rerr.Error(), 100)
+	}
+	return ""
 }

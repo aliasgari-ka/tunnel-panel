@@ -93,3 +93,23 @@ func TestIgSiteFindLive(t *testing.T) {
 		t.Logf("%s: %v (left out %d) %v", s, ds, left, err)
 	}
 }
+
+// A Google product typed as a site stays that host: reduced to google.com it moved all of
+// Google (Gemini, sign-in, search) off Google's route. Google's main names stay as they are.
+func TestIgSiteNormGoogleProduct(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://notebook.google.com/":   "notebook.google.com",
+		"notebooklm.google.com":          "notebooklm.google.com",
+		"www.notebook.google.com":        "notebook.google.com",
+		"music.youtube.com":              "music.youtube.com",
+		"https://www.google.com/search":  "google.com",
+		"google.com":                     "google.com",
+		"labs.google":                    "labs.google",
+		"www.example.com":                "example.com",
+		"sub.example.com":                "example.com",
+	} {
+		if got, err := igSiteNorm(in); err != nil || got != want {
+			t.Errorf("%q: got %q %v, want %q", in, got, err, want)
+		}
+	}
+}

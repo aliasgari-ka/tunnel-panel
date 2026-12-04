@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
@@ -309,5 +310,31 @@ func TestIgStateGoogleProxy(t *testing.T) {
 	// Google not on WARP: the stale gcc says nothing
 	if st := igParseInfo(0, strings.Replace(base, "google=warp6", "google=proxy1", 1)+" gcc=PROXY", "x")["state"]; st != "OK" {
 		t.Errorf("Google on proxy1 by choice: %s", st)
+	}
+}
+
+// An install that left the new script on a server whose router is down afterwards, or that
+// ended in an error on a server that is not fine, is a failed update - the sum alone said OK.
+func TestIgDeployBad(t *testing.T) {
+	sum := "595bba58"
+	ok := map[string]string{"sum": sum, "state": "OK"}
+	down := map[string]string{"sum": sum, "state": "DOWN"}
+	if w := igDeployBad(ok, sum, "OK", nil); w != "" {
+		t.Errorf("a good install failed: %s", w)
+	}
+	if w := igDeployBad(ok, sum, "OK", errors.New("exit status 1")); w != "" {
+		t.Errorf("the server is fine, an odd exit code is not a failure: %s", w)
+	}
+	if w := igDeployBad(down, sum, "OK", nil); w == "" {
+		t.Error("router down after the install passed")
+	}
+	if w := igDeployBad(down, sum, "DOWN", nil); w != "" {
+		t.Errorf("a router that was down before is not this install's doing: %s", w)
+	}
+	if w := igDeployBad(map[string]string{"sum": sum, "state": "OFFLINE"}, sum, "OK", errors.New("ssh: connection lost")); w == "" {
+		t.Error("an install cut in the middle passed")
+	}
+	if w := igDeployBad(map[string]string{"sum": "old", "state": "OK"}, sum, "OK", nil); w != "" {
+		t.Errorf("the old sum is the caller's message: %s", w)
 	}
 }

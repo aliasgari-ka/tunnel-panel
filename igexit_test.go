@@ -901,3 +901,70 @@ func TestIgExVerdictHongKong(t *testing.T) {
 		t.Fatalf("com.hk passed: %s", v)
 	}
 }
+
+// A server with no WARP account gets some made once before its ladder runs - not where WARP is
+// ruled out for the service, the pool is kept by hand, the info is unread, or it was just tried.
+func TestIgExSeedMay(t *testing.T) {
+	now := time.Now()
+	none := map[string]string{"warps": "0"}
+	if igExSeedMay("seed-a", map[string]string{"warps": "2"}, false, false, now) {
+		t.Error("a server with WARPs was seeded")
+	}
+	if igExSeedMay("seed-a", map[string]string{}, false, false, now) {
+		t.Error("an unread info counted as no WARP")
+	}
+	if igExSeedMay("seed-a", none, true, false, now) || igExSeedMay("seed-a", none, false, true, now) {
+		t.Error("seeded where WARP is ruled out or the pool is kept by hand")
+	}
+	if !igExSeedMay("seed-a", none, false, false, now) {
+		t.Fatal("no WARP account: not seeded")
+	}
+	if igExSeedMay("seed-a", none, false, false, now.Add(time.Hour)) {
+		t.Error("seeded again an hour later")
+	}
+	if !igExSeedMay("seed-a", none, false, false, now.Add(igExSeedEvery+time.Minute)) {
+		t.Error("not tried again after the pause")
+	}
+	if !igExSeedMay("seed-b", none, false, false, now) {
+		t.Error("another server shares the pause")
+	}
+}
+
+// The NotebookLM reading: two refusals = unsup, also when a read in between got no answer
+// (one refusal and one timeout used to print "-" = not read = the exit passed); the own-IP
+// port is read whatever the agent's list says.
+func TestIgExNotebookReads(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	s := igExScript([]string{"GOOGLE"}, 12371)
+	if !strings.Contains(s, "NBALL=1") || strings.Contains(igExScript([]string{"GOOGLE"}, gemRelayPort), "NBALL=1") {
+		t.Fatal("NBALL: only the own-IP port reads without the agent's list")
+	}
+	i := strings.Index(s, "nb(){")
+	j := strings.Index(s[i:], "echo unsup || echo -; }")
+	if i < 0 || j < 0 {
+		t.Fatal("no nb() in the script")
+	}
+	fn := s[i : i+j+len("echo unsup || echo -; }")]
+	dir := t.TempDir()
+	// fake curl: answer number k is the k-th word of $SEQ (u = unsupported, 0 = no answer, k = page)
+	fake := `#!/bin/bash
+echo x >> "$NFILE"; n=$(wc -l < "$NFILE"); a=$(echo $SEQ | cut -d' ' -f$n)
+case "$a" in u) echo -n "200 https://notebook.google/?location=unsupported";; k) echo -n "200 https://notebook.google.com/";; *) echo -n "000 https://notebook.google.com/";; esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "curl"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sleep"), []byte("#!/bin/bash\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for seq, want := range map[string]string{"u u": "unsup", "u 0 u": "unsup", "0 u 0 u": "unsup", "u 0 0 0": "-", "0 0 0 0": "-", "u k": "ok", "k": "ok", "0 k": "ok"} {
+		cmd := exec.Command("bash", "-c", "UA=x; X=; NBALL=1\n"+fn+"\nnb\n")
+		cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "NFILE="+filepath.Join(dir, "n"+strings.ReplaceAll(seq, " ", "")), "SEQ="+seq)
+		out, err := cmd.CombinedOutput()
+		if err != nil || strings.TrimSpace(string(out)) != want {
+			t.Errorf("answers %q: got %q %v, want %q", seq, strings.TrimSpace(string(out)), err, want)
+		}
+	}
+}

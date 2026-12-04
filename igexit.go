@@ -276,12 +276,14 @@ g(){ local r c d fl=- i k
   d=$(grep -oE 'og[.]qtm[^"]*","[a-z.]{2,8}"' "$f" | head -1 | sed -E 's/.*"([a-z.]+)"$/\1/')
   [ "$fl" = captcha ] || ! grep -qsi "not supported in your country\|isn.\{1,6\}t currently supported\|not available in your country\|not available in your region" "$f" || fl=region
   echo "X GOOGLE ${c:-000} ${d:--} $fl $(v6 GOOGLE) $(rt GOOGLE) $(cb) $(ga) $(nb)"; }
-nb(){ local u i n=0  # NotebookLM: only where the agent sends its new host on Google's route by name
-  grep -q 'domain:notebook[.]google[.]com' /usr/local/bin/igproxy 2>/dev/null || { echo -; return; }
-  # refused = Google's redirect to "?location=unsupported"; twice, since one odd answer is not the exit's
-  for i in 1 2; do
+nb(){ local u i n=0  # NotebookLM: on the users' route only where the agent sends its new host on Google's route by name
+  [ "$NBALL" = 1 ] || grep -q 'domain:notebook[.]google[.]com' /usr/local/bin/igproxy 2>/dev/null || { echo -; return; }
+  # refused = Google's redirect to "?location=unsupported", seen twice (one odd answer is not the
+  # exit's); a read with no answer is asked again, up to 4 reads in all
+  for i in 1 2 3 4; do
     u=$(curl -s -m 15 -L -A "$UA" $X -H 'Accept-Language: en-US,en;q=0.9' -o /dev/null -w '%%{http_code} %%{url_effective}' https://notebook.google.com/ 2>/dev/null)
     case "$u" in *location=unsupported*) n=$((n+1));; 000*|"") ;; *) echo ok; return;; esac
+    [ $n = 2 ] && break
     sleep 2
   done
   [ $n = 2 ] && echo unsup || echo -; }
@@ -314,7 +316,8 @@ y(){ local r c d g fl=- i k
 		b.WriteString(igExV6Sh)
 		b.WriteString("rt(){ local r; r=$(awk -F= -v s=\"$1\" '$1==s{v=$2} END{print v}' /etc/igproxy/routes 2>/dev/null); echo \"${r:--}\"; }\n")
 	} else {
-		b.WriteString("v6(){ echo -; }\nrt(){ echo -; }\n")
+		// a server's own IP: the reading does not depend on the agent's list
+		b.WriteString("v6(){ echo -; }\nrt(){ echo -; }\nNBALL=1\n")
 	}
 	for _, s := range svcs {
 		switch s {
@@ -899,6 +902,9 @@ func (a *App) igExFix(ctx context.Context, srv *Server, svc, route, why string) 
 	}
 	inf := a.igInfo(ctx, srv)
 	name := igSvcName(svc)
+	if igExSeedMay(srv.ID, inf, rec != nil && rec.NoWarp, a.wpGet(srv.ID).Off, time.Now()) && a.igExWarpSeed(ctx, srv, svc) {
+		inf = a.igInfo(ctx, srv)
+	}
 	var tried []string
 	// a relay that passes on the donor can still fail on this server's users' route: up to
 	// igExRelayMax donor exits are tried, each once per fix
@@ -1358,4 +1364,55 @@ func (a *App) igExViewOf(id string, recs map[string]*IgAutoSvc) map[string]igExV
 		out[k] = v
 	}
 	return out
+}
+
+// ---- a server with no WARP account
+
+// The ladder offered WARP only where accounts exist, and the pool (warppool.go) makes accounts
+// only where a route is already on WARP: a server added with none never reached WARP by
+// itself. Its Google went from a refused own IP straight to a relay through another server,
+// whatever its own WARPs would have read. So the first fix on such a server makes a few
+// accounts (the agent tests each before keeping it) and the ladder tries them in its usual
+// order. Unused ones are the pool's to trim.
+const (
+	igExSeedN     = 3 // one for the other services and Google's own two (the agent's split)
+	igExSeedEvery = 6 * time.Hour
+)
+
+var igExSeedMem = struct {
+	sync.Mutex
+	at map[string]time.Time
+}{at: map[string]time.Time{}}
+
+// igExSeedMay: no account on the server, WARP not ruled out for the service (marked), the pool
+// not kept by hand (off), and not tried in the last hours. It notes the try.
+func igExSeedMay(id string, inf map[string]string, marked, off bool, now time.Time) bool {
+	if marked || off || inf["warps"] == "" || atoiOr(inf["warps"]) > 0 {
+		return false
+	}
+	igExSeedMem.Lock()
+	defer igExSeedMem.Unlock()
+	if t, ok := igExSeedMem.at[id]; ok && now.Sub(t) < igExSeedEvery {
+		return false
+	}
+	igExSeedMem.at[id] = now
+	return true
+}
+
+// igExWarpSeed makes the accounts; true = at least one is there now.
+func (a *App) igExWarpSeed(ctx context.Context, srv *Server, svc string) bool {
+	n := 0
+	for i := 0; i < igExSeedN && ctx.Err() == nil; i++ {
+		if rc, _ := a.igRun(ctx, srv, []string{"warp", "add"}, "", 150, nil); rc != 0 {
+			break
+		}
+		n++
+	}
+	a.igForget(srv.ID)
+	if n == 0 {
+		a.igAutoLog(srv, svc, "info", igSvcName(svc)+": this server has no WARP account and none could be made now - the ladder goes on without WARP")
+		return false
+	}
+	a.igAutoLog(srv, svc, "info", fmt.Sprintf("%s: this server had no WARP account - %d made, so WARP can be tried before a relay", igSvcName(svc), n))
+	return true
 }

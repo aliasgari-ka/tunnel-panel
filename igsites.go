@@ -138,7 +138,17 @@ func igSiteNorm(in string) (string, error) {
 	if !igHostRe.MatchString(h) {
 		return "", fmt.Errorf("not a valid domain name: %q", h)
 	}
-	return igHostKey(h)
+	k, err := igHostKey(h)
+	if err != nil {
+		return "", err
+	}
+	// One of Google's products (notebook.google.com, music.youtube.com) stays that host: as its
+	// registrable domain it became all of google.com, and that rule, ahead of the Google route,
+	// took Gemini, sign-in and search off Google's exit with it.
+	if g := strings.TrimPrefix(h, "www."); g != k && igIsGoogle(k) {
+		return g, nil
+	}
+	return k, nil
 }
 
 // ---- finding the domains a site loads
