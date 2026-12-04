@@ -147,7 +147,8 @@ func memTuneScript(us []memUnit) string {
 	if len(again) == 0 {
 		again = []string{"''"}
 	}
-	return fmt.Sprintf(`done=""; again=""
+	return goMemFileScript + fmt.Sprintf(`done=""; again=""
+want=$(grep -m1 '^GOMEMLIMIT=' %[6]s 2>/dev/null); [ -n "$want" ] || want=%[4]s
 for u in %[1]s; do
   f=/etc/systemd/system/$u
   [ -f "$f" ] || continue
@@ -159,12 +160,12 @@ for u in %[2]s; do
   [ -f "/etc/systemd/system/$u" ] || continue
   pid=$(systemctl show -p MainPID --value "$u" 2>/dev/null)
   [ "${pid:-0}" -gt 0 ] 2>/dev/null || continue
-  case " $done " in *" $u "*) ;; *) tr '\0' '\n' < /proc/$pid/environ 2>/dev/null | grep -qx %[4]s && continue ;; esac
+  case " $done " in *" $u "*) ;; *) tr '\0' '\n' < /proc/$pid/environ 2>/dev/null | grep -qxF "$want" && continue ;; esac
   systemctl restart "$u" && again="$again $u"
 done
 echo "MEMTUNED$done"
 echo "MEMRESTARTED$again"
-`, strings.Join(all, " "), strings.Join(again, " "), shq(goMemDropIn), shq("GOMEMLIMIT="+goMemLimit), memCurrentTest())
+`, strings.Join(all, " "), strings.Join(again, " "), shq(goMemDropIn), shq("GOMEMLIMIT="+goMemLimit), memCurrentTest(), goMemFile)
 }
 
 // memNightHour is when (Tehran time) memNightly restarts the units users are on — VPN use

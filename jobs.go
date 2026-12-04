@@ -385,7 +385,7 @@ func (a *App) deploy(ctx context.Context, j *Job, label string, h Host, t *Tunne
 	unitFile := map[string]FileSpec{"/etc/systemd/system/" + u: {Content: []byte(renderUnit(p.Unit)), Mode: 0o644}}
 	// the fresh unit carries the current memory settings; a drop-in Repair once added to an
 	// older one would override them with its old values
-	script := fmt.Sprintf(`rm -f /etc/systemd/system/%[1]s.d/90-tunnel-panel-memory.conf
+	script := fmt.Sprintf(goMemFileScript+`rm -f /etc/systemd/system/%[1]s.d/90-tunnel-panel-memory.conf
 systemctl daemon-reload
 systemctl enable %[1]s >/dev/null 2>&1
 jl() { inv=$(systemctl show -p InvocationID --value %[1]s 2>/dev/null)

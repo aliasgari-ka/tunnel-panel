@@ -113,10 +113,31 @@ func renderUnit(u Unit) string {
 // on iran-107, about 780 MB at 102 Mbit/s on xe108-kharej — right at a 768 MiB ceiling, where
 // the collector starts again. 1536 MiB leaves room for twice that on servers of 4-8 GB and
 // still stops a runaway; GOGC=100 is Go's default pace. Programs that aren't Go ignore both.
-const goMemEnv = "Environment=GOGC=100\nEnvironment=GOMEMLIMIT=" + goMemLimit + "\n"
+//
+// A fixed ceiling was outgrown three times (128, 768, then 1536 MiB): on 2026-12-04 the
+// BackPack path of xe107 held 19 000 connections at 175 Mbit/s, sat at 1536 MiB on both
+// servers and spent 126 % of a core in user time on the foreign side (173 % on Iran); with
+// room above it the same traffic cost 32 %. So the ceiling follows the server's memory: each
+// server writes its own into goMemFile (goMemFileScript), and a unit reads that file after
+// the fixed value — a server without the file keeps 1536 MiB.
+const goMemEnv = "Environment=GOGC=100\nEnvironment=GOMEMLIMIT=" + goMemLimit + "\nEnvironmentFile=-" + goMemFile + "\n"
 
-// goMemLimit is the ceiling itself; memTune compares a running core's environment with it.
+// goMemLimit is the ceiling of a server that hasn't written its own yet, and the least one.
 const goMemLimit = "1536MiB"
+
+// goMemFile holds one line, GOMEMLIMIT=<n>MiB: the server's own ceiling.
+const goMemFile = "/etc/tunnel-panel/gomem.env"
+
+// goMemFileScript writes goMemFile: half of the server's memory, never under goMemLimit and
+// never over 3072 MiB (4 GB of RAM gives 1961 MiB, 8 GB and more 3072 MiB: a foreign server
+// also runs its users' Xray, and xe107 kept 1.7 GB free with BackPack at 2.6 GB). The file is
+// rewritten only when the value changed.
+const goMemFileScript = `tp_gm=$(awk '/MemTotal/{print int($2/1024/2)}' /proc/meminfo 2>/dev/null)
+[ "${tp_gm:-0}" -lt 1536 ] 2>/dev/null && tp_gm=1536
+[ "$tp_gm" -gt 3072 ] && tp_gm=3072
+mkdir -p /etc/tunnel-panel
+[ "$(cat ` + goMemFile + ` 2>/dev/null)" = "GOMEMLIMIT=${tp_gm}MiB" ] || echo "GOMEMLIMIT=${tp_gm}MiB" > ` + goMemFile + `
+`
 
 // goMemDropIn is the same for a unit written before goMemEnv existed (Repair adds it).
 const goMemDropIn = "[Service]\n" + goMemEnv
