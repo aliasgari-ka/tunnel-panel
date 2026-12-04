@@ -136,6 +136,19 @@ func (f *gemFwdT) dial(ctx context.Context, host, target string) (net.Conn, erro
 	if f.src != nil {
 		src = f.src()
 	}
+	if f.src != nil && src == nil {
+		// the account's own IPv6 is not known now (a failed "ip addr add", IPv6 not up yet after a
+		// boot): try to put it back, and meanwhile no Google name goes out through the IPv4 relay -
+		// the account would show up from an IP Google never saw it on, and places nowhere
+		// (2026-12-04 bug hunt: every Google request went out through 152.53.86.103 then)
+		gemHomeV6Retry()
+		src = f.src()
+		if src == nil {
+			if gemOwnVia(host, false) != "v4" {
+				return nil, fmt.Errorf("%s: the account's own IPv6 is not up, and Google never sees the account on the IPv4", host)
+			}
+		}
+	}
 	if src != nil {
 		has6 := false
 		if ip := net.ParseIP(host); ip != nil {
@@ -169,6 +182,9 @@ func gemOwnVia(host string, has6 bool) string {
 		return "no"
 	}
 	h := "." + strings.ToLower(strings.TrimSuffix(host, "."))
+	if strings.HasSuffix(h, ".goog") || strings.HasSuffix(h, ".1e100.net") {
+		return "no"
+	}
 	for _, k := range []string{".google.", "google", "gstatic", "youtube", "ytimg", "ggpht", "gvt1", "gvt2", "gvt3", "doubleclick", "recaptcha", "goo.gl", "app-measurement", "googlevideo"} {
 		if strings.Contains(h, k) {
 			return "no"

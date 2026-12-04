@@ -3894,7 +3894,11 @@ function igAcctBadge(w) {
       b.textContent = '🔑 Google test account: signed out — log in';
       b.style.color = 'var(--crit)'; b.style.fontWeight = '600';
       b.title = `Google ended the test account's session${d.since ? ' (seen ' + new Date(d.since).toLocaleString() + ')' : ''}${d.cause ? '. Why: ' + d.cause : ''}. Log in here; it goes out through ${d.exit}.`;
-    } else if (d.state === 'in') { b.textContent = '🔑 Google test browser ✓'; b.style.color = ''; b.style.fontWeight = ''; }
+    } else if (d.state === 'in' && d.home && d.home.bad) {
+      // signed in, but Google places the account's own exit where it serves no Gemini (gemhomecc.go)
+      b.textContent = '🔑 Google test browser ⚠'; b.style.color = 'var(--warn)'; b.style.fontWeight = '600';
+      b.title = `Signed in, but ${d.home.why} (${d.exit}). Every signed-in Gemini check reads "not supported in your country"; the account-less exit checks are not affected.`;
+    } else if (d.state === 'in') { b.textContent = '🔑 Google test browser ✓'; b.style.color = ''; b.style.fontWeight = ''; b.title = ''; }
   }).catch(() => {});
 }
 // the test browser (noVNC, /gbrowser/ — admin only, same auth as the page) in a window on this
@@ -3914,8 +3918,10 @@ function igGSignin() {
   $('.mclose', m).onclick = close;
   const set = (cls, txt) => { st.className = 'gbst ' + cls; st.textContent = txt; };
   fr.onload = () => { loaded = true; poll(); };
-  const exitTxt = (d) => L(`It goes out through ${d.exit ? d.exit.split(':')[0] : 'the panel host'} (Germany, the panel host's own IP) — the only exit this account ever uses.`,
-    `از ${d.exit ? d.exit.split(':')[0] : 'سرور پنل'} (آلمان، IP خود سرور پنل) بیرون می‌رود — تنها خروجی این حساب.`);
+  // d.exit is words with the address in them (an IPv6 too): shown whole, never cut at a ':'
+  const exitTxt = (d) => L(`It goes out through ${d.exit || 'the panel host'} — the only exit this account ever uses.`,
+    `از ${d.exit || 'سرور پنل'} بیرون می‌رود — تنها خروجی این حساب.`)
+    + (d.home && d.home.bad ? ' ' + L(`Google places that exit in ${d.home.cc}: Gemini refuses the account there.`, `Google این خروجی را در ${d.home.cc} می‌داند: Gemini این حساب را آنجا رد می‌کند.`) : '');
   async function poll() {
     if (!m.isConnected || done) return;
     let d;

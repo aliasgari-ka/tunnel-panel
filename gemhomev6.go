@@ -89,13 +89,27 @@ func gemHomeV6Ensure() {
 			err := exec.CommandContext(ctx, "ip", "-6", "addr", "add", want.String()+"/128", "dev", it.Name, "nodad", "preferred_lft", "0").Run()
 			cancel()
 			if err != nil {
-				gemHomeV6IP.Store(nil)
+				// one failed add is no reason to send the account out through the IPv4: the
+				// address it had stays known (gemjar.go refuses Google over the IPv4 meanwhile)
 				return
 			}
 		}
 		gemHomeV6IP.Store(&want)
 		return
 	}
+}
+
+var gemHomeV6Last atomic.Int64 // unix nanos of the last gemHomeV6Retry
+
+// gemHomeV6Retry: gemHomeV6Ensure again from the account's dial, at most every 30 s (IPv6 can
+// come up after the panel started; the account loop alone would wait up to 10 minutes).
+func gemHomeV6Retry() {
+	now := time.Now().UnixNano()
+	last := gemHomeV6Last.Load()
+	if now-last < int64(30*time.Second) || !gemHomeV6Last.CompareAndSwap(last, now) {
+		return
+	}
+	gemHomeV6Ensure()
 }
 
 // gemHomeDesc: where the account goes out, in words.

@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -70,8 +71,14 @@ func gemVerdict(p gemPage) string {
 		}
 	}
 	switch {
-	case strings.Contains(p.Text, "That’s an error") || strings.Contains(p.Text, "That's an error"):
-		return "refused" // "403. That’s an error. Your client does not have permission…"
+	case gemErrPage(p.Text):
+		// "403. That’s an error. Your client does not have permission…" is Google refusing the
+		// IP; "502. That’s an error … try again in 30 seconds" (5xx, 429) is a passing error of
+		// Google's and says nothing about the exit: undecided, the probe waits it out
+		if c := gemErrCode(p.Text); c == "" || c == "403" {
+			return "refused"
+		}
+		return ""
 	case strings.Contains(p.URL, "google.com/sorry") || strings.Contains(low, "unusual traffic"):
 		return "captcha"
 	case strings.HasPrefix(p.URL, "https://accounts.google.com/"):
@@ -80,6 +87,21 @@ func gemVerdict(p gemPage) string {
 		return "ok"
 	case p.SignIn && strings.HasPrefix(p.URL, "https://gemini.google.com/"):
 		return "signedout"
+	}
+	return ""
+}
+
+// gemErrPage: Google's own error page ("<code>. That’s an error.").
+func gemErrPage(t string) bool {
+	return strings.Contains(t, "That’s an error") || strings.Contains(t, "That's an error")
+}
+
+var gemErrCodeRe = regexp.MustCompile(`\b([1-5][0-9]{2})\.\s*That[’']s an error`)
+
+// gemErrCode: the HTTP code of Google's error page ("" = not found: read as a refusal, as before).
+func gemErrCode(t string) string {
+	if m := gemErrCodeRe.FindStringSubmatch(t); m != nil {
+		return m[1]
 	}
 	return ""
 }
