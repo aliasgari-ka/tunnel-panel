@@ -699,6 +699,8 @@ func (a *App) igExCheck(ctx context.Context, srv *Server) bool {
 			v, why := igExVerdict(k, read[k])
 			if igNoWarpOn(recs, k) && igIsWarp(route) {
 				v, why = "bad", igNoWarpWhy
+			} else if igNoWarpOn(recs, k) && igUsersRelay(inf, route) {
+				v, why = "bad", igNoWarpRelayWhy // a pin is never moved, but the card says it
 			}
 			igExMark(srv.ID, k, read[k], v, why)
 			continue
@@ -1015,7 +1017,9 @@ func (a *App) igExFix(ctx context.Context, srv *Server, svc, route, why string) 
 			return
 		}
 		if added > 0 { // the relay did not pass: take it out again
-			a.igRun(ctx, srv, []string{"proxy", "del", strconv.Itoa(added)}, "", 120, nil)
+			if rc, _ := a.igRun(ctx, srv, []string{"proxy", "del", strconv.Itoa(added)}, "", 120, nil); rc == 0 {
+				a.igPinsAfterDel(srv, added)
+			}
 			a.igForget(srv.ID)
 		}
 		w := "no reading"

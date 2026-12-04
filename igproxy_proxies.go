@@ -552,6 +552,10 @@ func (s *Server2) igProxyCmd(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		args = []string{"route", svc, "proxy" + strconv.Itoa(row.N)}
+		if s.app.igNoWarpBad(x.ID, svc, args[2]) {
+			httpErr(w, 400, igNoWarpRefusal)
+			return
+		}
 	default:
 		httpErr(w, 400, "unknown action")
 		return
@@ -571,6 +575,9 @@ func (s *Server2) igProxyCmd(w http.ResponseWriter, r *http.Request) {
 		}
 		httpErr(w, 502, msg)
 		return
+	}
+	if args[1] == "del" {
+		s.app.igPinsAfterDel(x, row.N)
 	}
 	var said []string
 	for _, l := range lines {

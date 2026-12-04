@@ -207,6 +207,7 @@ func (a *App) igProxyBulkDel(ctx context.Context, x *Server, keys []string, move
 		case len(f) == 3 && f[0] == "__D":
 			if f[2] == "0" {
 				done[atoiOr(f[1])] = true
+				a.igPinsAfterDel(x, atoiOr(f[1])) // the lines come in the order the agent removed them
 			} else if f[2] == "x" {
 				res.Changed = true
 			}
