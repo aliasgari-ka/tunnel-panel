@@ -60,8 +60,9 @@ const (
   { printf "\\x$(printf %02x $((RANDOM%256)))\\x$(printf %02x $((RANDOM%256)))\\x01\\x00\\x00\\x01\\x00\\x00\\x00\\x00\\x00\\x00$s\\x00\\x00\\x01\\x00\\x01" >&3 && timeout 4 dd bs=1500 count=1 status=none <&3; } 3<>/dev/udp/$1/${3:-53} 2>/dev/null | wc -c
 }
 `
-	// dnsExitProbe prints "D <pin> <bash.ws json>": pin = 1 the panel's pin is on, 2 the older
-	// public-resolver entry, 3 the owner turned the pin off, 0 none.
+	// dnsExitProbe prints "D <pin>[,<ad zones>] <bash.ws json>": pin = 1 the panel's pin is on, 2 the
+	// older public-resolver entry, 3 the owner turned the pin off, 0 none; ad zones = how many ad
+	// domains the server's resolver refuses (dnsAdsScript), left out when it blocks none.
 	dnsExitProbe = dnsQuery + `dnx(){ local id i j m=0
   id=$(curl -s -m 8 https://bash.ws/id 2>/dev/null | tr -dc 0-9 | head -c 24)
   [ -n "$id" ] || { printf 'D\t0\t\n'; return; }
@@ -71,6 +72,7 @@ const (
   wait; sleep 1
   j=$(curl -s -m 12 "https://bash.ws/dnsleak/test/$id?json" 2>/dev/null | tr -d '\t\r\n' | head -c 12000)
   if [ -f ` + dnsPinMark + ` ]; then m=1; elif [ -f ` + dnsPinOff + ` ]; then m=3; elif [ -f ` + dnsOldEntry + ` ] || [ -f /etc/resolv.conf.tp-bak ]; then m=2; fi
+  [ -f ` + dnsAdsMark + ` ] && m="$m,$(grep -c local-zone ` + dnsAdsConf + ` 2>/dev/null)"
   printf 'D\t%s\t%s\n' "$m" "$j"
 }
 `
@@ -126,7 +128,7 @@ setres(){ # 1: the system resolver asks unbound; 0: the setting from before the 
 }
 off(){ # everything the pin added goes (unbound stays installed, but stopped if the panel installed it)
   [ -x $P ] && $P down
-  systemctl disable -q --now tp-dns-pin 2>/dev/null; rm -f $UN $P $UC $UD $S/skip $S/pin $S/port
+  systemctl disable -q --now tp-dns-pin 2>/dev/null; rm -f $UN $P $UC $UD $S/skip $S/pin $S/port ` + dnsAdsConf + ` ` + dnsAdsMark + `
   [ -f $S/ours ] && systemctl disable -q --now unbound 2>/dev/null
   systemctl daemon-reload
 }
@@ -222,6 +224,7 @@ type DNSExit struct {
 	Mine        bool     `json:"mine,omitempty"` // the panel's pin is on the server
 	Old         bool     `json:"old,omitempty"`  // the older public-resolver entry is (the undo puts it back)
 	Off         bool     `json:"off,omitempty"`  // the owner put the old DNS back: no automatic pin
+	Ads         int      `json:"ads,omitempty"`  // ad domains the server's resolver refuses (0 = no ad blocking)
 }
 
 func (r DNSRes) line() string {
@@ -243,7 +246,9 @@ func dnsExitParse(lines []string) (DNSExit, bool) {
 		if f[0] != "D" || len(f) < 3 {
 			continue
 		}
-		d := DNSExit{Mine: f[1] == "1", Old: f[1] == "2", Off: f[1] == "3", Res: []DNSRes{}, DNS: []string{}}
+		pin, ads, _ := strings.Cut(f[1], ",")
+		d := DNSExit{Mine: pin == "1", Old: pin == "2", Off: pin == "3", Res: []DNSRes{}, DNS: []string{}}
+		d.Ads, _ = strconv.Atoi(ads)
 		var rows []struct {
 			IP          string `json:"ip"`
 			Country     string `json:"country"`
@@ -339,7 +344,7 @@ func dnsExitCheck(d DNSExit) IgHCheck {
 	if d.ExitCountry != "" {
 		ip += " · " + d.ExitCountry
 	}
-	c := IgHCheck{K: "DNS", OK: true, Loc: strings.Join(loc, ", "), IP: ip, Mine: d.Mine || d.Old}
+	c := IgHCheck{K: "DNS", OK: true, Loc: strings.Join(loc, ", "), IP: ip, Mine: d.Mine || d.Old, Pin: d.Mine, Ads: d.Ads}
 	switch d.Verdict() {
 	case "bad":
 		c.OK, c.Why = false, d.why()
@@ -552,20 +557,23 @@ func (a *App) dnsExitLoop() {
 	}
 }
 
-// POST /api/igproxy/dns {id, fix, undo} : read the server's DNS as a leak test sees it; fix
-// pins it to the server's own resolver, undo puts the old setting back.
+// POST /api/igproxy/dns {id, fix, undo, ads} : read the server's DNS as a leak test sees it; fix
+// pins it to the server's own resolver, undo puts the old setting back, ads "on" / "off" turns
+// ad blocking on its resolver on or off (dnsads.go).
 func (s *Server2) igDNS(w http.ResponseWriter, r *http.Request) {
 	user, admin := s.who(r)
 	var in struct {
 		ID        string
 		Fix, Undo bool
+		Ads       string
 	}
 	if err := readJSON(r, &in); err != nil {
 		httpErr(w, 400, err.Error())
 		return
 	}
 	x, err := s.igServer(user, admin, in.ID)
-	if err == nil && (in.Fix || in.Undo) && s.igReadOnly(admin, x) {
+	ads := in.Ads == "on" || in.Ads == "off"
+	if err == nil && (in.Fix || in.Undo || ads) && s.igReadOnly(admin, x) {
 		err = errIGShared
 	}
 	if err != nil {
@@ -575,7 +583,11 @@ func (s *Server2) igDNS(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), dnsPinTmo+70*time.Second)
 	defer cancel()
 	var d DNSExit
-	if in.Fix || in.Undo {
+	msg := ""
+	if ads {
+		d, err = s.app.dnsAdsSet(ctx, x, in.Ads == "on")
+		msg = dnsAdsMsg(in.Ads == "on", d)
+	} else if in.Fix || in.Undo {
 		d, err = s.app.dnsExitFix(ctx, x, in.Undo)
 	} else {
 		d, err = s.app.dnsExitRead(ctx, x)
@@ -598,5 +610,5 @@ func (s *Server2) igDNS(w http.ResponseWriter, r *http.Request) {
 		igHLast.m[x.ID] = h
 	}
 	igHLast.Unlock()
-	writeJSON(w, map[string]any{"dns": d, "verdict": d.Verdict(), "check": c})
+	writeJSON(w, map[string]any{"dns": d, "verdict": d.Verdict(), "check": c, "msg": msg})
 }
