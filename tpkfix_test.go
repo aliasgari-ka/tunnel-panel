@@ -201,7 +201,7 @@ func TestTPKEmulatorInstallOrder(t *testing.T) {
 // An apply inside the first minute of a new ARM server (no arch read yet) asks the server
 // itself, so the emulated side's config is built without "cc".
 func TestLearnArchBeforeBuild(t *testing.T) {
-	a := &App{store: &Store{}}
+	a := &App{store: &Store{path: filepath.Join(t.TempDir(), "state.json")}}
 	a.store.S.Servers = []*Server{{ID: "ir", IPv4: "81.12.35.113", Arch: "x86_64"}, {ID: "kh", IPv4: "159.195.238.75", Role: "foreign"}}
 	tn := &Tunnel{ID: "t1", Name: "us", ServerID: "ir", ForeignID: "kh", Family: "v4", Ports: "443", Index: 5}
 	ir := &scriptHost{answer: func(string) (string, error) { return "x86_64\n", nil }}
