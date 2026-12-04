@@ -637,6 +637,8 @@ func (s *Server2) igSvcSet(w http.ResponseWriter, r *http.Request) {
 			err = errors.New("unknown exit " + v)
 		case v != "auto" && gemHomeRouteBad(x, k, v):
 			err = errors.New(gemHomeRefusal)
+		case v != "auto" && s.app.igNoWarpBad(x.ID, k, v):
+			err = errors.New(igNoWarpRefusal)
 		}
 		in.Set[k] = v
 		if v != "auto" {
