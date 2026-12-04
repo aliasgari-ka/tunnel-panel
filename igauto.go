@@ -48,7 +48,24 @@ const (
 	igAutoBackMax  = 6 * time.Hour    // … doubling up to this
 	igAutoAlertGap = 6 * time.Hour    // "nothing works" at most this often per server
 	igAutoLogMax   = 300
+	igAutoFixMin   = 30 * time.Minute // a repair that found nothing is not tried again before this …
+	igAutoFixMax   = 6 * time.Hour    // … doubling up to this
 )
+
+// igAutoFixPause: the pause after the fails-th repair in a row that found nothing.
+func igAutoFixPause(fails int) time.Duration {
+	if fails < 1 {
+		fails = 1
+	}
+	d := igAutoFixMin
+	for i := 1; i < fails && d < igAutoFixMax; i++ {
+		d *= 2
+	}
+	if d > igAutoFixMax {
+		d = igAutoFixMax
+	}
+	return d
+}
 
 // IgAutoSvc is the automatic state of one service of one server.
 type IgAutoSvc struct {
@@ -68,6 +85,12 @@ type IgAutoSvc struct {
 	// NoWarp: a person marked that WARP refuses this server's signed-in users (Google); nothing
 	// puts the service on a WARP while it is set (ignowarp.go)
 	NoWarp bool `json:"nowarp,omitempty"`
+	// FixNext / FixFails: Instagram's repair found no exit that reads a music country FixFails
+	// times in a row; it is not climbed again before FixNext (igAutoFixPause). Each climb rebuilt
+	// the router two or more times (every candidate, then the old route back), and with nothing
+	// better anywhere that ran every ~12 minutes: each rebuild cuts every user of the server.
+	FixNext  int64 `json:"fixNext,omitempty"`
+	FixFails int   `json:"fixFails,omitempty"`
 }
 
 // IgAutoEvent is one line of the short history.
@@ -453,6 +476,7 @@ func (a *App) igAutoLoop() {
 
 // igAutoCheck checks one server's Instagram and repairs it; true = look again at the next tick.
 func (a *App) igAutoCheck(ctx context.Context, srv *Server) bool {
+	srv = a.igDriverOf(srv) // a machine listed twice: only its driver acts (igtwin.go)
 	igAutoMem.Lock()
 	if igAutoMem.busy[srv.ID] {
 		igAutoMem.Unlock()
@@ -503,6 +527,9 @@ func (a *App) igAutoCheck(ctx context.Context, srv *Server) bool {
 
 	if good {
 		a.igAutoMark(srv.ID, p, 0)
+		if st.FixFails > 0 || st.FixNext > 0 {
+			a.igAutoPut(srv.ID, "IG", func(s *IgAutoSvc) { s.FixFails, s.FixNext = 0, 0 })
+		}
 		switch {
 		case st.Cur == "" && (p.FB == "" || p.FB != route):
 			if st.Want != route && st.Pin == "" {
@@ -517,6 +544,10 @@ func (a *App) igAutoCheck(ctx context.Context, srv *Server) bool {
 	n := a.igAutoMark(srv.ID, p, 1)
 	if n < 2 {
 		return true
+	}
+	// a repair that found nothing a while ago is not climbed again yet (each climb rebuilds the router)
+	if st.FixNext > 0 && time.Now().Unix() < st.FixNext {
+		return false
 	}
 	// (the agent's own fallback holding a no-music exit is repaired too)
 	a.igAutoFix(ctx, srv, inf, route, p)
@@ -663,6 +694,15 @@ func (a *App) igAutoFix(ctx context.Context, srv *Server, inf map[string]string,
 	if err != nil {
 		return
 	}
+	// whatever ends this repair - its time running out between two candidates included - the
+	// route goes back to the one it was on unless a candidate was kept: a rejected candidate left
+	// on the server was read at the next check as "changed by hand" and became the pin
+	kept := false
+	defer func() {
+		if !kept {
+			a.igAutoRestore(srv, route)
+		}
+	}()
 	cands := igCandidates(p, want, srv.Country)
 	// both WARP families fail: the same WARPs entering Cloudflare through another server, before a proxy
 	if igIsWarp(want) && inf["warps"] != "0" && inf["warps"] != "" {
@@ -686,9 +726,11 @@ func (a *App) igAutoFix(ctx context.Context, srv *Server, inf map[string]string,
 			if !ok {
 				continue
 			}
+			kept = true
 			a.igAutoPut(srv.ID, "IG", func(s *IgAutoSvc) {
 				s.Want, s.Via = want, d.Name
 				s.Cur, s.Why, s.Since, s.Tries, s.Next = "", "", 0, 0, 0
+				s.FixFails, s.FixNext = 0, 0
 			})
 			a.igAutoMark(srv.ID, igProbe{Live: cc, FB: p.FB}, 0)
 			msg := fmt.Sprintf("%s on %s (%s) -> %s through %s (%s)", why, igRouteWord(route), orDash(p0.Live), igRouteWord(want), d.Name, cc)
@@ -700,8 +742,10 @@ func (a *App) igAutoFix(ctx context.Context, srv *Server, inf map[string]string,
 		if err == nil && cc != "" && !igNoMusic(cc) {
 			now := time.Now()
 			back := c == want
+			kept = true
 			a.igAutoPut(srv.ID, "IG", func(s *IgAutoSvc) {
 				s.Want = want
+				s.FixFails, s.FixNext = 0, 0
 				if !igIsWarp(c) {
 					s.Via = "" // not on WARP any more (the forward stays: the WARPs keep using it)
 				}
@@ -721,11 +765,15 @@ func (a *App) igAutoFix(ctx context.Context, srv *Server, inf map[string]string,
 			a.igAutoLog(srv, "IG", "info", "tried "+igRouteWord(c)+": "+igWhyBad(cc))
 		}
 	}
-	// nothing works: put the route back and tell a person (at most every 6 h)
-	if cur := a.igAutoCurRoute(ctx, srv); cur != route && route != "" {
-		_, _ = a.igAutoRoute(ctx, srv, route)
+	// nothing works: the route goes back (the defer above), the next climb waits, and a person
+	// is told (at most every 6 h)
+	if ctx.Err() != nil {
+		return // cut short: not a verdict on the exits
 	}
-	a.igAutoLog(srv, "IG", "fail", fmt.Sprintf("%s on %s and no other exit reads a music country", why, igRouteWord(route)))
+	fails := st.FixFails + 1
+	pause := igAutoFixPause(fails)
+	a.igAutoPut(srv.ID, "IG", func(s *IgAutoSvc) { s.FixFails, s.FixNext = fails, time.Now().Add(pause).Unix() })
+	a.igAutoLog(srv, "IG", "fail", fmt.Sprintf("%s on %s and no other exit reads a music country - tried again in %s", why, igRouteWord(route), pause.Round(time.Minute)))
 	if time.Since(time.Unix(st.Alert, 0)) > igAutoAlertGap {
 		a.igAutoPut(srv.ID, "IG", func(s *IgAutoSvc) { s.Alert = time.Now().Unix() })
 		a.push(fmt.Sprintf("🛰 Instagram on %s: %s (route %s), and no WARP, proxy or own IP of the server reads a music country. Add a working proxy on the IG Routing page.", igLabel(srv), why, igRouteWord(route)))
@@ -737,6 +785,24 @@ func orDash(s string) string {
 		return "-"
 	}
 	return s
+}
+
+// igAutoRestore puts Instagram back on route after a repair that kept no candidate. It runs on
+// its own context: the repair's own may have run out between two candidates.
+func (a *App) igAutoRestore(srv *Server, route string) {
+	if route == "" {
+		return
+	}
+	rctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	if cur := a.igAutoCurRoute(rctx, srv); cur == "" || cur == route {
+		return
+	}
+	if rc, out := a.igRun(rctx, srv, []string{"route", "IG", route}, "", 180, nil); rc != 0 {
+		a.igAutoLog(srv, "IG", "info", "could not put Instagram back on "+igRouteWord(route)+": "+clipTo(strings.TrimSpace(out), 120))
+	}
+	a.igForget(srv.ID)
+	a.wpKick(srv.ID)
 }
 
 func (a *App) igAutoCurRoute(ctx context.Context, srv *Server) string {

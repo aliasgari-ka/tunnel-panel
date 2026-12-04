@@ -170,11 +170,7 @@ func (a *App) igAlertLoop() {
 		time.Sleep(igAlertEvery)
 		var list []*Server
 		a.store.View(func(s *State) {
-			for _, x := range s.Servers {
-				if x.Igproxy {
-					list = append(list, x)
-				}
-			}
+			list = igDrivers(s.Servers) // a machine listed twice: one journal, one alert (igtwin.go)
 		})
 		type res struct {
 			srv *Server

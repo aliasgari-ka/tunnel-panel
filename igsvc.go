@@ -273,6 +273,7 @@ func igSvcCheckKeys(srv *Server, inf map[string]string) []string {
 
 // igSvcCheck checks one server's services and moves the Auto ones that fail; true = look again soon.
 func (a *App) igSvcCheck(ctx context.Context, srv *Server) bool {
+	srv = a.igDriverOf(srv) // a machine listed twice: only its driver acts (igtwin.go)
 	igSvcMem.Lock()
 	if igSvcMem.busy[srv.ID] {
 		igSvcMem.Unlock()
