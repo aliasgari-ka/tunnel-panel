@@ -577,7 +577,7 @@ func (s *Server2) igProxyCmd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if args[1] == "del" {
-		s.app.igPinsAfterDel(x, row.N)
+		s.app.igPinsAfterDel(ctx, x, row.N)
 	}
 	var said []string
 	for _, l := range lines {

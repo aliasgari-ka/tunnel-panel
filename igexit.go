@@ -327,6 +327,7 @@ y(){ local r c d g fl=- i k
 			b.WriteString("y\n")
 		}
 	}
+	b.WriteString(igPxListSh) // the proxy list: removals made outside the panel (igpinrenum.go)
 	b.WriteString("rm -f \"$f\"\necho __RC=0\n")
 	return b.String()
 }
@@ -629,6 +630,9 @@ func (a *App) igExRun(ctx context.Context, srv *Server, svcs []string, port int)
 	rc, lines, err := a.igShell(ctx, srv, igExScript(svcs, port), 80*time.Second)
 	if err != nil || rc != 0 {
 		return nil
+	}
+	if l, ok := igPxListParse(lines); ok {
+		a.igPxSync(srv, l)
 	}
 	m, ok := igExParse(lines)
 	if !ok {
@@ -1018,7 +1022,7 @@ func (a *App) igExFix(ctx context.Context, srv *Server, svc, route, why string) 
 		}
 		if added > 0 { // the relay did not pass: take it out again
 			if rc, _ := a.igRun(ctx, srv, []string{"proxy", "del", strconv.Itoa(added)}, "", 120, nil); rc == 0 {
-				a.igPinsAfterDel(srv, added)
+				a.igPinsAfterDel(ctx, srv, added)
 			}
 			a.igForget(srv.ID)
 		}

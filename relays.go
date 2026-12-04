@@ -244,7 +244,9 @@ func (a *App) relaySyncOne(s *Server, want string, machines map[string]string, s
 			log.Printf("relay cleanup %s: proxy %d: rc %d: %s", s.Name, n, rc, agentLine(s, out))
 			break
 		}
-		a.igPinsAfterDel(s, n)
+		c2, cancel2 := context.WithTimeout(context.Background(), 60*time.Second)
+		a.igPinsAfterDel(c2, s, n)
+		cancel2()
 		d := pn
 		if len(used) > 0 {
 			d += " (used by " + strings.Join(used, ", ") + " → now all proxies)"

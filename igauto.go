@@ -938,7 +938,7 @@ func (a *App) igBorrowProxy(ctx context.Context, srv *Server) string {
 			// no good from here: take only this one out again
 			if rc, _ := a.igRun(ctx, srv, []string{"proxy", "del", strings.TrimPrefix(route, "proxy")}, "", 120, nil); rc == 0 {
 				if n, ok := igProxyNum(route); ok {
-					a.igPinsAfterDel(srv, n)
+					a.igPinsAfterDel(ctx, srv, n)
 				}
 			}
 			a.igForget(srv.ID)
