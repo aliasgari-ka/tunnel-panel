@@ -384,6 +384,15 @@ func premiumCarrierFilter(peer string) string {
 	return fmt.Sprintf("-/bin/sh -c '%s pktfilter -pid $MAINPID -unit %%n -peer %s -proto 6 -sport 443 -dport 443 -watch &'", probeBin, peer)
 }
 
+// The v2 core's modes other than ipx don't carry users. Tested by hand
+// 2026-12-05 with core 2.0.0-hotfix8 on two routes (Iran 81.12.35.113 -> OVH UK and Iran
+// 81.12.32.18 -> OVH France, where ipx and BackPack reverse both work): in tcp, tcpmux,
+// anytls and wssmux the foreign server dials Iran, "control channel established" is logged
+// on both sides, the pool connections stay open and heartbeats pass, but every connection to
+// a forwarded port is reset by the Iran core at once, with no log line even at debug, and
+// nothing reaches the foreign side. The benchmark doesn't try them as alternatives any more
+// (each one cost a failed run on every route); the form says so on the Mode field.
+
 var methodPremium = &Method{
 	ID:       "premium",
 	Title:    "Backhaul Premium (ipx/tun)",
@@ -395,8 +404,10 @@ var methodPremium = &Method{
 	// vendor's arm64 download is v1 anyway: the amd64 core is the one the panel needs
 	HelperArch: "amd64",
 	Fields: []Field{
-		{Key: "mode", Label: "Mode", Type: "select", Default: "ipx", Options: []string{"ipx", "anytls", "tcpmux", "wssmux", "tcp"}},
-		{Key: "profile", Label: "IPX carrier", Type: "select", Default: "tcp", Options: []string{"tcp", "bip", "gre", "ipip", "udp", "icmp"}},
+		{Key: "mode", Label: "Mode", Type: "select", Default: "ipx", Options: []string{"ipx", "anytls", "tcpmux", "wssmux", "tcp"},
+			Help: "only ipx carries users with the v2 core (2.0.0-hotfix8): in the other modes the foreign server connects, but the Iran side closes every user connection at once (tested 2026-12-05 on two routes). For a reverse TCP tunnel use Backhaul Premium v1 or BackPack reverse"},
+		{Key: "profile", Label: "IPX carrier", Type: "select", Default: "tcp", Options: []string{"tcp", "bip", "gre", "ipip", "udp", "icmp"},
+			Help: "a route can pass a carrier but slow it down: on the England tunnel (OVH UK) tcp gave 1 Mbit/s and icmp 10-15 (2026-12-05). Compare with the path's speed test"},
 		{Key: "port", Label: "Tunnel port (non-ipx)", Type: "number", Default: "", Help: "blank = auto, unique per tunnel"},
 		{Key: "sni", Label: "SNI (anytls)", Type: "text", Default: "www.digikala.com"},
 		{Key: "algorithm", Label: "IPX cipher", Type: "select", Default: "aes-256-gcm", Options: []string{"aes-256-gcm", "chacha20-poly1305", "aes-128-gcm"}},
@@ -411,12 +422,11 @@ var methodPremium = &Method{
 		{Key: "log_level", Label: "Log level", Type: "select", Default: "info", Options: []string{"debug", "info", "warn", "error"}, Advanced: true},
 	},
 	// the default tcp profile is hand-made TCP segments without a handshake, which stateful
-	// filtering drops; gre passes wherever Plain GRE does
-	// last, the modes over real TCP: they pass where only TCP does
+	// filtering drops; gre passes wherever Plain GRE does. The modes over real TCP are no
+	// alternative: they never carry users with the v2 core (see above methodPremium).
 	Alts: func(string) []map[string]string {
 		// (icmp is the last carrier tried: the benchmark keeps the first one that works)
-		return []map[string]string{{"profile": "gre"}, {"profile": "udp"}, {"profile": "ipip"}, {"profile": "bip"}, {"profile": "icmp"},
-			{"mode": "tcpmux"}, {"mode": "anytls"}}
+		return []map[string]string{{"profile": "gre"}, {"profile": "udp"}, {"profile": "ipip"}, {"profile": "bip"}, {"profile": "icmp"}}
 	},
 	Build: func(c *buildCtx) (ir, kh SidePlan, err error) {
 		d := c.D
