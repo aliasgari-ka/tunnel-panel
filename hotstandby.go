@@ -85,6 +85,16 @@ func pathTunnel(t *Tunnel, p HSPath) *Tunnel {
 					delete(opts[p.Method], k)
 				}
 			}
+			// a transport or carrier that exists on IPv4 only is the IPv4 path's choice: the
+			// same method's IPv6 path runs on the method's default instead of never building
+			// (and instead of making the option itself unsaveable while that path runs)
+			if p.Family == "v6" {
+				for k, v4only := range map[string][]string{"transport": {"pck", "xdi"}, "carrier": {"pck", "sni", "xdi"}} {
+					if strings.HasPrefix(m.ID, "bp") && methodField(m, k) != nil && inList(v4only, opts[p.Method][k]) {
+						delete(opts[p.Method], k)
+					}
+				}
+			}
 		}
 	}
 	if len(p.Opts) > 0 {
