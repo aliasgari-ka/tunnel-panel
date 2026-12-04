@@ -357,7 +357,8 @@ if [ -f /etc/swanctl/conf.d/tp%[5]d.conf ]; then
   rm -f /etc/swanctl/conf.d/tp%[5]d.conf
   swanctl --load-all --noprompt >/dev/null 2>&1 || true
 fi
-%[4]s`, unitName(t), tunnelDir(t), shapeUnitName(t), acctDown(t), t.Index, t.ID)
+%[4]s
+`+tpkCCDrop, unitName(t), tunnelDir(t), shapeUnitName(t), acctDown(t), t.Index, t.ID)
 }
 
 // deploy installs a side plan on one host.

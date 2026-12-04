@@ -766,6 +766,12 @@ func (a *App) benchOne(ctx context.Context, j *Job, bt *Tunnel, m *Method, irHos
 			return fmt.Errorf("not tested: tunnel %q already runs Golden-GRE on this route", o)
 		}
 	}
+	// a reverse method is measured on a tunnel port the foreign server can reach, as an apply
+	// would choose it: on a route that blocks the bench tunnel's own port (41000) every
+	// reverse method read "no traffic passes" though it works on another port
+	if _, err := a.reversePreflight(ctx, j, bt, m, irHost, khHost); err != nil {
+		return err
+	}
 	irP, khP, err := buildPlans(m, bt, a.store.Server(bt.ServerID), a.store.Server(bt.ForeignID), a.settings())
 	if err != nil {
 		return err

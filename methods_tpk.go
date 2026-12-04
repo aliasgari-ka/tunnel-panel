@@ -192,6 +192,7 @@ func buildTPK(c *buildCtx) (ir, kh SidePlan, err error) {
 		dir + "/config.json": {Content: tpkJSON(cli), Mode: 0o600},
 	})
 	ir.Setup, kh.Setup = defaultCCSetup(irCC), defaultCCSetup(khCC)
+	ir.Check, kh.Check = tpkEmuCheck(c.Srv), tpkEmuCheck(c.FSrv)
 	return ir, kh, nil
 }
 
@@ -344,6 +345,7 @@ func buildTPKReverse(c *buildCtx) (ir, kh SidePlan, err error) {
 		dir + "/config.json":      {Content: tpkJSON(cli), Mode: 0o600},
 	})
 	ir.Setup, kh.Setup = defaultCCSetup(irCC), defaultCCSetup(khCC)
+	ir.Check, kh.Check = tpkEmuCheck(c.Srv), tpkEmuCheck(c.FSrv)
 	return ir, kh, nil
 }
 
@@ -441,10 +443,55 @@ func defaultCCSetup(cc string) string {
 	}
 	return fmt.Sprintf(`modprobe tcp_%[1]s 2>/dev/null || true
 if sysctl -n net.ipv4.tcp_available_congestion_control 2>/dev/null | grep -qw %[1]s; then
-  echo net.ipv4.tcp_congestion_control=%[1]s >/etc/sysctl.d/99-tunnel-panel-cc.conf
+  rm -f ` + tpkCCOld + `
+  echo net.ipv4.tcp_congestion_control=%[1]s >` + tpkCCFile + `
   sysctl -q -w net.ipv4.tcp_congestion_control=%[1]s || true
 fi
 `, cc)
+}
+
+// tpkCCFile holds the default congestion control an emulated TP core needs. Its name sorts
+// after the panel's base and Optimize files: as 99-tunnel-panel-cc.conf (tpkCCOld) a chosen
+// cubic lost to their bbr at every boot. sysctlBBR, which every kernel method's start runs,
+// reads it last for the same reason (tpkCCKeep).
+const (
+	tpkCCFile = "/etc/sysctl.d/zzz-tunnel-panel-tpcc.conf"
+	tpkCCOld  = "/etc/sysctl.d/99-tunnel-panel-cc.conf"
+)
+
+// tpkCCKeep ends sysctlBBR: a server that runs an emulated TP core keeps the congestion
+// control set for it after the base file was applied again.
+const tpkCCKeep = `[ -f ` + tpkCCOld + ` ] && mv -f ` + tpkCCOld + ` ` + tpkCCFile + `
+[ -f ` + tpkCCFile + ` ] && sysctl -q -p ` + tpkCCFile + ` >/dev/null 2>&1
+true
+`
+
+// tpkCCDrop ends a tunnel's teardown: once no unit on the server runs TP's core, the
+// default it needed goes too, and the server is back on what the panel's other files say.
+const tpkCCDrop = `if [ -f ` + tpkCCFile + ` ] || [ -f ` + tpkCCOld + ` ]; then
+  if ! grep -qs -- '` + tpkBin + ` ' /etc/systemd/system/tp-*.service; then
+    rm -f ` + tpkCCFile + ` ` + tpkCCOld + `
+    tp_cc=$(cat /etc/sysctl.d/zzz-tunnel-panel-base.conf /etc/sysctl.d/zzz-tunnel-panel-optz.conf 2>/dev/null | sed -n 's/^net\.ipv4\.tcp_congestion_control *= *//p' | tail -1)
+    [ -n "$tp_cc" ] && sysctl -q -w net.ipv4.tcp_congestion_control=$tp_cc >/dev/null 2>&1
+  fi
+fi
+true
+`
+
+// tpkEmuCheck is the Check of a side that runs the core under qemu: the deploy's own look
+// 2 s after the start passed a core that starts slowly and dies right after, and the apply
+// then read as done while the unit looped. Native sides need no second look.
+func tpkEmuCheck(s *Server) string {
+	if !emulatedAmd64(s) {
+		return ""
+	}
+	return `sleep 6
+if [ "$(systemctl is-active "$UNIT")" != active ]; then
+  journalctl -u "$UNIT" -n 8 --no-pager -o cat 2>/dev/null
+  echo "TP's emulated core stopped within 8 s of its start"
+  exit 1
+fi
+`
 }
 
 // learnArch reads the CPU of a server whose Arch isn't known yet, before a method with an
