@@ -251,3 +251,47 @@ func TestTPKReverseWorkersDefault(t *testing.T) {
 		t.Errorf("a set value must be kept: %v %v", tpkConf(t, kh)["workers"], err)
 	}
 }
+
+// The default congestion control of an emulated TP core outlives a boot and the base file's
+// re-apply, and goes once no TP unit is left on the server.
+func TestTPKDefaultCCFile(t *testing.T) {
+	set := defaultCCSetup("cubic")
+	if !strings.Contains(set, ">"+tpkCCFile) || !strings.Contains(set, "rm -f "+tpkCCOld) {
+		t.Errorf("setup:\n%s", set)
+	}
+	for _, other := range []string{"zzz-tunnel-panel-base.conf", "zzz-tunnel-panel-optz.conf", "zzz-tunnel-panel-ports.conf"} {
+		if filepath.Base(tpkCCFile) <= other {
+			t.Errorf("%s is read before %s at boot", filepath.Base(tpkCCFile), other)
+		}
+	}
+	if i, k := strings.Index(sysctlBBR, "zzz-tunnel-panel-base.conf >/dev/null"), strings.Index(sysctlBBR, "sysctl -q -p "+tpkCCFile); i < 0 || k < i {
+		t.Error("the base file's re-apply must be followed by TP's own default")
+	}
+	td := teardownScript(&Tunnel{ID: "z1", Index: 2})
+	if !strings.Contains(td, "rm -f "+tpkCCFile) || !strings.Contains(td, tpkBin+" ") {
+		t.Errorf("teardown leaves the file:\n%s", td)
+	}
+	if defaultCCSetup("") != "" || defaultCCSetup("x;y") != "" {
+		t.Error("no or odd cc must write nothing")
+	}
+}
+
+// Only a side that runs the core under qemu gets the second look after its start.
+func TestTPKEmulatedCheck(t *testing.T) {
+	srv := &Server{ID: "ir", IPv4: "81.12.35.113", Arch: "x86_64"}
+	arm := &Server{ID: "kh", IPv4: "159.195.238.75", Role: "foreign", Arch: "aarch64"}
+	x86 := &Server{ID: "kh", IPv4: "57.128.183.71", Role: "foreign", Arch: "x86_64"}
+	for _, m := range []*Method{methodTPK, methodTPKReverse} {
+		tn := &Tunnel{ID: "t1", Name: "us", ServerID: "ir", ForeignID: "kh", Family: "v4", Ports: "443", Index: 5}
+		ir, kh, err := buildPlans(m, tn, srv, arm, Settings{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ir.Check != "" || !strings.Contains(kh.Check, `is-active "$UNIT"`) {
+			t.Errorf("%s: ir check %q, emulated kh check %q", m.ID, ir.Check, kh.Check)
+		}
+		if _, kh, _ = buildPlans(m, tn, srv, x86, Settings{}); kh.Check != "" {
+			t.Errorf("%s: a native side waits for nothing", m.ID)
+		}
+	}
+}

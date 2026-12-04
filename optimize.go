@@ -78,7 +78,7 @@ cat >/etc/sysctl.d/zzz-tunnel-panel-optz.conf <<'SYSCTL'
 SYSCTL
 %s
 sysctl -p /etc/sysctl.d/zzz-tunnel-panel-optz.conf >/dev/null 2>&1 || true
-%s
+` + tpkCCKeep + `%s
 mkdir -p /etc/security/limits.d
 printf '* soft nofile 1048576\n* hard nofile 1048576\nroot soft nofile 1048576\nroot hard nofile 1048576\n' >/etc/security/limits.d/99-tunnel-panel.conf
 echo APPLIED_OK

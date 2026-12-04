@@ -598,8 +598,7 @@ if [ -f $tp_sd/zzz-tunnel-panel-optz.conf ]; then
   rm -f /run/tp-optz.conf
 fi
 [ -f $tp_sd/zzz-tunnel-panel-ports.conf ] && sysctl -q -p $tp_sd/zzz-tunnel-panel-ports.conf >/dev/null 2>&1
-true
-` + ipv6RAFix
+` + tpkCCKeep + ipv6RAFix
 
 // ipv6RAFix repairs what earlier versions did: they turned IPv6 forwarding on, and with
 // forwarding on Linux ignores router advertisements, so a server that learns its IPv6
