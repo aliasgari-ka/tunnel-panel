@@ -212,16 +212,20 @@ func ipxEmuCheck(mode, ghPrefix string) string {
 	}
 	return `if [ -f /opt/backhaul-premium/backhaul_premium.amd64 ] && [ "$(uname -m)" != x86_64 ]; then
   # (setup runs with set -e: every try must be allowed to fail, the checks below decide)
-  if [ "$(uname -m)" = aarch64 ]; then
+  # asked once a day: every apply, options change, carrier switch and path retry asked GitHub
+  # for the checksum again, up to 90 s per server where GitHub is slow or filtered
+  if [ "$(uname -m)" = aarch64 ] && [ -x /usr/local/bin/box64 ] && [ -n "$(find /usr/local/bin/.box64-tp-checked -mmin -1440 2>/dev/null)" ]; then
+    echo "box64: the panel's build is installed (checked today)"
+  elif [ "$(uname -m)" = aarch64 ]; then
     T=$(mktemp -d)
     if curl -fsSL --retry 2 --max-time 30 -o "$T/box64.sha256" ` + shq(ghPrefix+box64Release+".sha256") + `; then
       W=$(awk '{print $1; exit}' "$T/box64.sha256")
       if [ -n "$W" ] && [ "$(sha256sum /usr/local/bin/box64 2>/dev/null | awk '{print $1}')" = "$W" ]; then
-        echo "box64: the panel's build is installed"
+        echo "box64: the panel's build is installed"; touch /usr/local/bin/.box64-tp-checked
       elif curl -fsSL --retry 2 --max-time 300 -o "$T/box64" ` + shq(ghPrefix+box64Release) + ` &&
            [ "$(sha256sum "$T/box64" | awk '{print $1}')" = "$W" ] &&
            chmod 0755 "$T/box64" && "$T/box64" --version >/dev/null 2>&1; then
-        install -m0755 "$T/box64" /usr/local/bin/box64 && echo "box64 installed (the panel's build, with ppoll): $(/usr/local/bin/box64 --version 2>/dev/null | head -1)"
+        install -m0755 "$T/box64" /usr/local/bin/box64 && touch /usr/local/bin/.box64-tp-checked && echo "box64 installed (the panel's build, with ppoll): $(/usr/local/bin/box64 --version 2>/dev/null | head -1)"
       else
         echo "could not download/verify box64 from the panel's GitHub release"
       fi
@@ -342,6 +346,14 @@ echo "note: no license verdict from the Premium core within 15 s (it validates o
 exit 0
 `
 
+// premiumRing is the ipx core's receive ring (its AF_PACKET TPACKET mapping). The core's
+// default, "balanced", maps 128 MB that count as the process's memory on both servers whether
+// the path carries users or waits as a standby: 152-160 MB per core, measured on every
+// server 2026-12-04. "low_latency" maps 16 MB: 40-45 MB per core idle, 50 MB after 150 Mbit,
+// with the same CPU per packet and no lower top speed on the same path (135 -> 152 Mbit).
+// ("high" maps 1 GB.) An unknown name falls back to balanced without a word.
+const premiumRing = "low_latency"
+
 // premiumNotrack keeps the ipx carrier out of connection tracking, as BackPack PCK's is. The
 // tcp carrier is hand-made TCP from port 443 to port 443 without a handshake, so to NAT every
 // packet is a new connection: a rule that redirects local HTTPS to a proxy (the IG agent's
@@ -447,6 +459,7 @@ kdf_iterations = 100000
 [tuning]
 auto_tuning = true
 tuning_profile = "balanced"
+tpacket_profile = %q
 workers = 0
 channel_size = 10_000
 batch_size = 2048
@@ -454,7 +467,7 @@ so_sndbuf = 0
 
 [logging]
 log_level = "%s"
-`, hbi, hbt, d.Idx, self, peer, d.BasePort, c.Opt("mtu"), alg, psk, logLevel)
+`, hbi, hbt, d.Idx, self, peer, d.BasePort, c.Opt("mtu"), alg, psk, premiumRing, logLevel)
 			}
 			irToml = fmt.Sprintf("[ipx]\nmode = \"server\"\nprofile = %q\nlisten_ip = %q\ndst_ip = %q\ninterface = \"IFACE\"\n\n", prof, d.IRPub, d.KHPub) +
 				ipxCommon(d.IRv4, d.KHv4) + fmt.Sprintf("\n[ports]\nforwarder = \"iptables\"\nmapping = [%s]\n", portsTOML(c.T.Ports))

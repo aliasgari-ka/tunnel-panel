@@ -343,7 +343,12 @@ type dcPat struct {
 var dcPatterns = []dcPat{
 	{Code: "port_in_use", Strong: true, Re: regexp.MustCompile(`(?i)address already in use|bind: address in use|EADDRINUSE`),
 		En: "its port is already taken by another program (address already in use)", Fa: "پورتش را برنامه‌ی دیگری گرفته است (address already in use)"},
-	{Code: "license", Strong: true, Re: regexp.MustCompile(`(?i)licen[cs]e\b.{0,30}\b(invalid|expired|not valid|does not exist|mismatch|denied|rejected|fail\w*)|invalid licen[cs]e`),
+	// the vendor's licence service failing is not this server's licence (premiumLicenseServerDown
+	// says the same at apply); "status is unknown" and "issue" are bad verdicts at apply
+	// (premiumLicenseBad) and had no cause here
+	{Code: "license_server", Strong: true, Re: regexp.MustCompile(`(?i)licen[cs]e (` + premiumLicenseServerDown + `)`),
+		En: "the vendor's licence service is failing (not this server's licence)", Fa: "سرویس لایسنس فروشنده جواب درست نمی‌دهد (ایراد از لایسنس این سرور نیست)"},
+	{Code: "license", Strong: true, Re: regexp.MustCompile(`(?i)licen[cs]e\b.{0,30}\b(invalid|expired|not valid|does not exist|mismatch|denied|rejected|fail\w*)|invalid licen[cs]e|licen[cs]e (status (is )?unknown|issue|has expired|is expired|is invalid)|unknown licen[cs]e`),
 		En: "its licence was refused", Fa: "لایسنسش رد شده است"},
 	{Code: "auth", Strong: true, Re: regexp.MustCompile(`(?i)(authori[sz]ation|authenticat\w*|auth)\s+(failed|failure|error|invalid|denied|rejected)|token\s+(in login\s+)?(is\s+)?(invalid|mismatch|wrong|doesn'?t match)|invalid (token|psk|key)|wrong (password|token|psk|key)|(psk|key) mismatch|unauthori[sz]ed|bad (psk|token|key)`),
 		En: "the two servers' keys or tokens don't match (authentication refused)", Fa: "کلید یا توکن دو سرور با هم نمی‌خواند (احراز هویت رد شد)"},
@@ -494,7 +499,7 @@ func dcClassify(in *dcInput) *dcResult {
 			extra = append(extra, fmt.Sprintf("%s: the core crashed %d times in 24 h%s", s.Where, s.Panics24, last))
 		}
 		if s.Emulated {
-			extra = append(extra, s.Where+": the core is an x86 build running under emulation (qemu/box64) on this ARM server — slower, and crashes the emulator causes are possible")
+			extra = append(extra, s.Where+": the core is a build for another CPU running under emulation (qemu/box64) on this server — slower, and crashes the emulator causes are possible")
 		}
 	}
 	res := func(side, code, en, fa, act, actFa string, restart bool, ev ...string) *dcResult {
@@ -594,8 +599,12 @@ func dcClassify(in *dcInput) *dcResult {
 		if p, l := keyLine(s, from); p != nil && p.Strong {
 			act, actFa, rs := actRestartEn, actRestartFa, true
 			switch p.Code {
-			case "auth", "license", "config":
+			case "auth", "config":
 				act, actFa, rs = "re-apply the tunnel so both servers get the same settings", "تانل را دوباره اعمال کنید تا هر دو سرور تنظیمات یکسان بگیرند", false
+			case "license":
+				act, actFa, rs = "check the licence with the vendor (it is bound to this server's public IP); re-applying doesn't change it", "لایسنس را با فروشنده بررسی کنید (به IP عمومی همین سرور بسته است)؛ اعمال دوباره چیزی را عوض نمی‌کند", false
+			case "license_server":
+				act, actFa, rs = "nothing to do here: the core asks the vendor again by itself; if it lasts, ask the vendor", "اینجا کاری لازم نیست: هسته خودش دوباره از فروشنده می‌پرسد؛ اگر ادامه داشت از فروشنده بپرسید", false
 			case "tls":
 				act, actFa, rs = actRouteEn, actRouteFa, false
 			case "port_in_use":
@@ -875,7 +884,7 @@ func dcClassify(in *dcInput) *dcResult {
 		if n, l := dcCountRecent(s, dcSlowRe, now-int64(dcRecent/time.Second)); n >= dcSlowMin {
 			en, fa := "", ""
 			if s.Emulated {
-				en, fa = " — it is an x86 build running under emulation on this ARM server, which is much slower", " — نسخه‌ی x86 است که روی این سرور ARM زیر شبیه‌ساز اجرا می‌شود و خیلی کندتر است"
+				en, fa = " — it is a build for another CPU running under emulation on this server, which is much slower", " — نسخه‌ی پردازنده‌ی دیگری است که روی این سرور زیر شبیه‌ساز اجرا می‌شود و خیلی کندتر است"
 			}
 			return res(sideID(s), "core_slow",
 				fmt.Sprintf("%s: the %s can't keep up and drops packets (its queue is full: %d times in its recent log)%s", s.name(), core, n, en),
