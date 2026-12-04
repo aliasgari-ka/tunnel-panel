@@ -693,6 +693,9 @@ func (a *App) igExCheck(ctx context.Context, srv *Server) bool {
 				a.igExPlace(ctx, srv, read[k], false) // a pinned exit is never moved, but the card says the truth
 			}
 			v, why := igExVerdict(k, read[k])
+			if igNoWarpOn(recs, k) && igIsWarp(route) {
+				v, why = "bad", igNoWarpWhy
+			}
 			igExMark(srv.ID, k, read[k], v, why)
 			continue
 		}
@@ -714,12 +717,15 @@ func (a *App) igExCheck(ctx context.Context, srv *Server) bool {
 			a.igExPlace(ctx, srv, r, false)
 		}
 		v, why := igExVerdict(k, r)
+		if igNoWarpOn(recs, k) && igIsWarp(route) {
+			v, why = "bad", igNoWarpWhy // what the users see; no account-less check sees it
+		}
 		bad, v, why := igExMarkV(srv.ID, k, r, v, why)
 		switch v {
 		case "ok":
 			// a WARP Want with no WARP account left on the server would "pass" on the server's
 			// own IP (the agent's no-WARP fallback): wait until the pool has built one again
-			if rec != nil && rec.Cur != "" && now.Unix() >= rec.Next && !(igIsWarp(rec.Want) && atoiOr(inf["warps"]) == 0) {
+			if rec != nil && rec.Cur != "" && now.Unix() >= rec.Next && !(igIsWarp(rec.Want) && atoiOr(inf["warps"]) == 0) && !(rec.NoWarp && igIsWarp(rec.Want)) {
 				a.igExBack(ctx, srv, k, *rec)
 			}
 		case "bad":
@@ -906,6 +912,7 @@ func (a *App) igExFix(ctx context.Context, srv *Server, svc, route, why string) 
 		}
 		ladder = append(ladder, c)
 	}
+	ladder = igNoWarpLadder(ladder, rec != nil && rec.NoWarp)
 	relays := &igExRelayRun{skip: map[string]bool{}}
 	relayDry := false
 	for _, c := range ladder {

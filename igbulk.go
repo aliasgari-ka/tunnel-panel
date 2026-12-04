@@ -229,6 +229,10 @@ func (s *Server2) igRoutesApply(w http.ResponseWriter, r *http.Request) {
 			httpErr(w, 400, igLabel(srv)+": "+gemHomeRefusal)
 			return
 		}
+		if s.app.igNoWarpBad(srv.ID, c.Svc, c.Via) {
+			httpErr(w, 400, igLabel(srv)+": "+igNoWarpRefusal)
+			return
+		}
 		if _, ok := per[srv.ID]; !ok {
 			order = append(order, srv)
 		}

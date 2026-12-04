@@ -4066,6 +4066,7 @@ function igExWhy(w, bare) {
     'not read for 25 min': L('not read for 25 min', '۲۵ دقیقه خوانده نشده'),
     'Google answered without saying where it places this exit': L('Google answered without saying where it places this exit', 'گوگل جواب داد ولی نگفت این خروجی را کجا می‌گذارد'),
     'the agent has Google on a proxy: no WARP in an allowed country': L('the agent has Google on a proxy: no WARP in an allowed country', 'ایجنت گوگل را روی پروکسی گذاشته: وارپی در کشور مجاز نیست'),
+    "WARP refuses this server's signed-in users (marked by hand)": L("WARP refuses this server's signed-in users (marked by hand)", 'WARP کاربرانِ واردشده‌ی این سرور را رد می‌کند (به‌دست علامت خورده)'),
     'WARP IPv6 passes no IPv6': L('WARP IPv6 passes no IPv6 (users get the shared Cloudflare IPv4)', 'IPv6 از WARP رد نمی‌شود (کاربران IPv4 مشترک Cloudflare را می‌گیرند)') })[why] || igWhyWord(why);
   return (rw && !bare ? rw + ': ' : '') + t;
 }
@@ -4107,7 +4108,8 @@ function igLine(s, g) {
   const via = (v) => `<span class="igl-via">${L('via', 'از')} <bdi><b>${esc(igExitWord(v, i))}</b></bdi></span>`;
   const where = (cc) => cc ? `<bdi class="igl-cc">${esc(/^[A-Z]{2}$/.test(cc) ? igCCName(cc) : cc)}</bdi> ` : '';
   const tags = (pin ? `<span class="chip" title="${esc(L('pinned by hand: while it is broken the panel uses another exit, then comes back', 'به‌دست سنجاق شده: اگر خراب شود پنل موقتاً خروجی دیگری می‌گذارد و بعد برمی‌گردد'))}">📌 <bdi>${esc(igExitWord(pin, i))}</bdi></span>` : '')
-    + (off ? `<span class="chip">${L('auto off', 'خودکار خاموش')}</span>` : '');
+    + (off ? `<span class="chip">${L('auto off', 'خودکار خاموش')}</span>` : '')
+    + (igNoWarp(s, g) ? `<span class="chip" title="${esc(L("Marked by hand: WARP refuses this server's signed-in users, so Google is never put on a WARP here", 'به‌دست علامت خورده: WARP کاربرانِ واردشده‌ی این سرور را رد می‌کند، پس گوگل اینجا هیچ‌وقت روی WARP نمی‌رود'))}">⛔ WARP</span>` : '');
   // a missing WARP: the pool adds one by itself (blue), unless WARPs are kept by hand (orange)
   const noWarp = (shown, to) => { lvl = igPoolAuto(s) ? 'auto' : 'warn'; body = `${shown}${via(to)}`;
     sub = lvl === 'auto' ? L('No WARP here right now — the panel adds one by itself', 'فعلاً WARP ندارد — پنل خودش اضافه می‌کند')
@@ -4377,23 +4379,31 @@ function igStatus(s, i) {
     ${probs}<div class="igls igls-d" data-notr>${['IG', 'GOOGLE', 'YTM'].map(g => igLine(s, g)[1].replace(/(<span class="igl-sub">[\s\S]*)?<\/div>$/, (m) => igAutoMenu(s, g) + m)).join('')}</div>${igAutoHist(s)}
     <details class="igst-more"><summary>Details</summary><div class="igst-det">${det}</div></details></div>`;
 }
+// the "WARP refuses signed-in users" mark on a service of this server (ignowarp.go)
+const igNoWarp = (s, g) => !!(s.auto && (s.auto.noWarp || []).includes(g));
 // the small menu of one service: Auto (default) or one exit pinned; Instagram's repair can be turned off
 function igAutoMenu(s, g) {
   const i = s.info || {}, au = s.auto || {}, a = g === 'IG' ? au.ig || {} : { pin: au.pins && au.pins[g] };
   const auto = !a.pin && !a.off, cur = i[g.toLowerCase()] || '';
-  const o = ['proxy']; for (let k = 1; k <= (+i.proxies || 0); k++) o.push('proxy' + k); o.push('warp', 'warp6', 'ipv6', 'direct');
+  const nw = igNoWarp(s, g);
+  const o = ['proxy']; for (let k = 1; k <= (+i.proxies || 0); k++) o.push('proxy' + k); if (!nw) o.push('warp', 'warp6'); o.push('ipv6', 'direct');
   const items = [{ label: (auto ? '✓ ' : '') + L('Auto (recommended)', 'خودکار (پیشنهادی)'), attr: `data-auto="${g}|auto"` }]
     .concat(o.map(v => ({ label: (a.pin === v ? '📌 ' : '') + L('Only ', 'فقط ') + esc(igExitWord(v, i)) + (v === cur && !a.pin ? L(' · now', ' · الان') : ''), attr: `data-auto="${g}|pin|${v}"` })));
   if (g === 'IG') items.push({ label: (a.off ? '✓ ' : '') + L("Don't fix automatically", 'خودکار درست نکن'), attr: 'data-auto="IG|off"' });
+  if (g === 'GOOGLE') items.push({ label: (nw ? '✓ ' : '') + L('WARP refuses signed-in users here', 'WARP کاربرانِ واردشده را اینجا رد می‌کند'), attr: `data-auto="GOOGLE|${nw ? 'warpok' : 'nowarp'}"` });
   return `<span class="igl-menu">${moreMenu(items)}</span>`;
 }
 async function igAutoSet(s, svc, mode, via) {
-  const word = mode === 'pin' ? L(`Send ${svc === 'IG' ? 'Instagram' : svc === 'GOOGLE' ? 'Google' : 'YouTube Music'} only through ${igExitWord(via, s.info)}? If it breaks, the panel uses another exit until it works again.`,
+  const word = mode === 'nowarp' ? L("Mark: WARP refuses this server's signed-in users (\"not supported in your country\")? Then nothing puts Google on a WARP here — not a pin, not the panel's automatic repair, not a route change. Google's current exit stays as it is.",
+      'علامت بزنم که WARP کاربرانِ واردشده‌ی این سرور را رد می‌کند («در کشور شما پشتیبانی نمی‌شود»)؟ از این به بعد هیچ چیز گوگلِ این سرور را روی WARP نمی‌برد — نه سنجاق، نه تعمیر خودکار پنل، نه تغییر مسیر. خروجی فعلی گوگل همان می‌ماند.')
+    : mode === 'warpok' ? L('Clear the mark? Google may go on a WARP here again.', 'علامت برداشته شود؟ گوگل دوباره می‌تواند اینجا روی WARP برود.')
+    : mode === 'pin' ? L(`Send ${svc === 'IG' ? 'Instagram' : svc === 'GOOGLE' ? 'Google' : 'YouTube Music'} only through ${igExitWord(via, s.info)}? If it breaks, the panel uses another exit until it works again.`,
     `${svc === 'IG' ? 'Instagram' : svc === 'GOOGLE' ? 'Google' : 'YouTube Music'} فقط از ${igExitWord(via, s.info)} برود؟ اگر خراب شود پنل تا درست شدنش از خروجی دیگری استفاده می‌کند.`) : '';
   if (word && !confirm(word)) return;
   try {
     s.auto = Object.assign(s.auto || {}, await api('/igproxy/auto', { ID: s.id, Svc: svc, Mode: mode, Via: via || '' }));
-    toast(mode === 'auto' ? L('Auto: the panel keeps it working', 'خودکار: پنل خودش درستش نگه می‌دارد') : mode === 'off' ? L('Automatic repair off', 'تعمیر خودکار خاموش شد') : L('Pinned', 'سنجاق شد'));
+    toast(mode === 'nowarp' ? L('Marked: never on a WARP here', 'علامت خورد: اینجا هیچ‌وقت روی WARP نمی‌رود') : mode === 'warpok' ? L('Mark cleared', 'علامت برداشته شد')
+      : mode === 'auto' ? L('Auto: the panel keeps it working', 'خودکار: پنل خودش درستش نگه می‌دارد') : mode === 'off' ? L('Automatic repair off', 'تعمیر خودکار خاموش شد') : L('Pinned', 'سنجاق شد'));
     igRefreshAfter({ srv: s.id });
   } catch (e) { toast(e.message); }
 }

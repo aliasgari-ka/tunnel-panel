@@ -65,6 +65,9 @@ type IgAutoSvc struct {
 	Back  int64  `json:"back,omitempty"`  // when it last went back to Want (igexit.go: older tries are forgotten after 6 h)
 	Flaps int    `json:"flaps,omitempty"` // Want failed again soon after a move back (igexit.go adopts the fallback after igExFlapMax)
 	Via   string `json:"via,omitempty"`   // Instagram: its WARPs enter Cloudflare through this server (igwarpvia.go)
+	// NoWarp: a person marked that WARP refuses this server's signed-in users (Google); nothing
+	// puts the service on a WARP while it is set (ignowarp.go)
+	NoWarp bool `json:"nowarp,omitempty"`
 }
 
 // IgAutoEvent is one line of the short history.
@@ -882,10 +885,11 @@ type igAutoView struct {
 	Pins   map[string]string    `json:"pins,omitempty"` // GOOGLE / YTM pins
 	Live   string               `json:"live,omitempty"` // Instagram's country on the users' route, measured by the panel
 	LiveAt int64                `json:"liveAt,omitempty"`
-	Last   []IgAutoEvent        `json:"last,omitempty"` // the server's last events
-	Warp   *WarpPool            `json:"warp,omitempty"` // the automatic WARP pool (warppool.go)
-	Svc    map[string]igSvcView `json:"svc,omitempty"`  // every service: Auto / pinned, its last check (igsvc.go)
-	Ex     map[string]igExView  `json:"ex,omitempty"`   // Google / YouTube Music: the auto-picked exit (igexit.go)
+	Last   []IgAutoEvent        `json:"last,omitempty"`   // the server's last events
+	Warp   *WarpPool            `json:"warp,omitempty"`   // the automatic WARP pool (warppool.go)
+	Svc    map[string]igSvcView `json:"svc,omitempty"`    // every service: Auto / pinned, its last check (igsvc.go)
+	Ex     map[string]igExView  `json:"ex,omitempty"`     // Google / YouTube Music: the auto-picked exit (igexit.go)
+	NoWarp []string             `json:"noWarp,omitempty"` // services marked "WARP refuses signed-in users" (ignowarp.go)
 }
 
 func (a *App) igAutoViewOf(id string) *igAutoView {
@@ -897,6 +901,9 @@ func (a *App) igAutoViewOf(id string) *igAutoView {
 				v.IG = &c
 			}
 			for _, k := range []string{"GOOGLE", "YTM"} {
+				if s := m[k]; s != nil && s.NoWarp {
+					v.NoWarp = append(v.NoWarp, k)
+				}
 				if s := m[k]; s != nil && s.Pin != "" {
 					if v.Pins == nil {
 						v.Pins = map[string]string{}
@@ -928,7 +935,8 @@ func (a *App) igAutoViewOf(id string) *igAutoView {
 var igAutoSvcOK = map[string]bool{"IG": true, "GOOGLE": true, "YTM": true}
 var igAutoVia = regexp.MustCompile(`^(proxy|proxy[1-9][0-9]?|warp|warp6|ipv6|direct)$`)
 
-// POST /api/igproxy/auto {id, svc, mode: auto|pin|off, via}
+// POST /api/igproxy/auto {id, svc, mode: auto|pin|off|nowarp|warpok, via} (nowarp / warpok set and
+// clear the "WARP refuses signed-in users" mark, ignowarp.go)
 // auto = the panel keeps it working (Instagram) / the agent's own guards (Google); pin = this exit
 // (it still fails over while the pinned one is broken, and comes back); off = no automatic moves.
 func (s *Server2) igAutoSet(w http.ResponseWriter, r *http.Request) {
@@ -958,6 +966,18 @@ func (s *Server2) igAutoSet(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, s.app.igAutoViewOf(x.ID))
 		return
 	}
+	if err == nil && (in.Mode == "nowarp" || in.Mode == "warpok") {
+		if !igNoWarpSvcs[in.Svc] {
+			httpErr(w, 400, "only Google can be marked")
+			return
+		}
+		set := in.Mode == "nowarp"
+		s.app.igAutoPut(x.ID, in.Svc, func(a *IgAutoSvc) { a.NoWarp = set })
+		word := map[bool]string{true: "marked \"WARP refuses signed-in users\": never on a WARP here", false: "mark \"WARP refuses signed-in users\" cleared"}[set]
+		s.app.igAutoLog(x, in.Svc, "info", igSvcName(in.Svc)+": "+word+" (by "+orDash(user)+")")
+		writeJSON(w, s.app.igAutoViewOf(x.ID))
+		return
+	}
 	if err == nil && !igAutoSvcOK[in.Svc] {
 		err = errors.New("unknown service")
 	}
@@ -966,6 +986,9 @@ func (s *Server2) igAutoSet(w http.ResponseWriter, r *http.Request) {
 	}
 	if err == nil && in.Mode == "pin" && gemHomeRouteBad(x, in.Svc, in.Via) {
 		err = errors.New(gemHomeRefusal)
+	}
+	if err == nil && in.Mode == "pin" && s.app.igNoWarpBad(x.ID, in.Svc, in.Via) {
+		err = errors.New(igNoWarpRefusal)
 	}
 	if err == nil && in.Mode != "auto" && in.Mode != "pin" && in.Mode != "off" {
 		err = errors.New("mode is auto, pin or off")
