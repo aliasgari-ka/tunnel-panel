@@ -392,6 +392,16 @@ func premiumCarrierFilter(peer string) string {
 // a forwarded port is reset by the Iran core at once, with no log line even at debug, and
 // nothing reaches the foreign side. The benchmark doesn't try them as alternatives any more
 // (each one cost a failed run on every route); the form says so on the Mode field.
+//
+// Why (traced the same night): on a user connection the Iran core sends the signal on the
+// control channel, writes the target port on a pool connection, and closes both about 3 ms
+// later without copying a byte (strace: an 8-byte port message, then close, close). The likely reason: it
+// waits for a license verdict it never gets: in these modes it asks validator.backhaul-dev.com (no
+// longer resolves, NXDOMAIN) and license1.rocektserver.com (a parked domain, the TLS
+// handshake fails), retries every ~3 minutes, logs no verdict and forwards nothing even after
+// 6 minutes. ipx forwards before its first verdict ("License is valid" ~1 h after start), so
+// it is unaffected. Only the vendor can fix it (new license hosts in a new core); nothing
+// in the config changes it, and the panel does not touch the core or its license check.
 
 var methodPremium = &Method{
 	ID:       "premium",
@@ -405,7 +415,7 @@ var methodPremium = &Method{
 	HelperArch: "amd64",
 	Fields: []Field{
 		{Key: "mode", Label: "Mode", Type: "select", Default: "ipx", Options: []string{"ipx", "anytls", "tcpmux", "wssmux", "tcp"},
-			Help: "only ipx carries users with the v2 core (2.0.0-hotfix8): in the other modes the foreign server connects, but the Iran side closes every user connection at once (tested 2026-12-05 on two routes). For a reverse TCP tunnel use Backhaul Premium v1 or BackPack reverse"},
+			Help: "only ipx carries users with the v2 core (2.0.0-hotfix8): in the other modes the foreign server connects, but the Iran side closes every user connection at once: in these modes the core most likely waits for a license answer from hosts that no longer work (tested 2026-12-05 on two routes). For a reverse TCP tunnel use Backhaul Premium v1 or BackPack reverse"},
 		{Key: "profile", Label: "IPX carrier", Type: "select", Default: "tcp", Options: []string{"tcp", "bip", "gre", "ipip", "udp", "icmp"},
 			Help: "a route can pass a carrier but slow it down: on the England tunnel (OVH UK) tcp gave 1 Mbit/s and icmp 10-15 (2026-12-05). Compare with the path's speed test"},
 		{Key: "port", Label: "Tunnel port (non-ipx)", Type: "number", Default: "", Help: "blank = auto, unique per tunnel"},
