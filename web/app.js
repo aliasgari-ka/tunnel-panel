@@ -1916,6 +1916,7 @@ function serverCard(s) {
       ${upBox(s)}
       <dl class="kvt">
         <div><dt>Packages</dt><dd>${s.provisioned ? '<span style="color:var(--good)">✓ installed</span>' : '<span class="faint">not installed yet</span>'}</dd></div>
+        ${kbufRow(s.kbuf)}
         <div><dt>Tunnels</dt><dd>${tl.length ? tl.map(t => `<span class="tchip${t.active ? '' : ' off'}" data-notr>${esc(t.name || t.id)}</span>`).join(' ') : '<span class="faint">none</span>'}</dd></div>
       </dl>
     </div>
@@ -1927,6 +1928,16 @@ function serverCard(s) {
       s.proxy ? `<div><dt>Proxy</dt><dd><span class="mono">${esc(s.proxy)}</span></dd></div>` : '',
     ], s.id)}
     ${resBlock(s.hw, s.id, !!s.up)}</div>`);
+}
+// the kernel buffer guard's last word (kbufguard.go): a recent put-back is worth a look — something changed the limits by hand
+function kbufRow(k) {
+  if (!k || !k.state) return '';
+  const tip = 'Every 2 minutes the server keeps its TCP buffer limits inside a safe share of RAM (all buffers at most 1/4 of RAM). Off on a server: touch /etc/tp-kbuf-guard.off';
+  let v = '<span style="color:var(--good)">✓ guarded</span>';
+  if (k.state === 'off') v = '<span class="faint">guard off on this server</span>';
+  else if (k.state === 'none') v = '<span class="faint">no guard (no systemd)</span>';
+  else if (k.state === 'fixed') v = `<span style="color:var(--warn)"><span>⚠ changed by something else, put back</span> <span>${esc(ago(k.fixed))}</span></span> <span class="faint mono" dir="ltr">${esc(k.note || '')}</span>`;
+  return `<div title="${esc(tip)}"><dt>Kernel buffers</dt><dd>${v}</dd></div>`;
 }
 // the server page's two blocks: where the server is reached (addresses, SSH, live NIC traffic) and what it has (CPU, RAM, disk)
 function netBlock(tiles, id) {
