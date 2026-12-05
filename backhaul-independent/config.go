@@ -215,7 +215,10 @@ func (c config) tlsConfig() (*tls.Config, error) {
 	if c.Role == "client" && (c.Certificate != "" || c.PrivateKey != "") {
 		return nil, errors.New("certificate and private_key are server settings")
 	}
-	t := &tls.Config{MinVersion: tls.VersionTLS12}
+	// full 16 KB records from the first byte: Go starts each connection with ~1 KB records
+	// (for browsers' first paint), one system call each, and every pooled flow is a new
+	// connection
+	t := &tls.Config{MinVersion: tls.VersionTLS12, DynamicRecordSizingDisabled: true}
 	if c.AllowPlaintext {
 		if c.secureWeb() || c.Certificate != "" || c.PrivateKey != "" || c.CAFile != "" || c.ServerName != "" {
 			return nil, errors.New("plaintext is incompatible with TLS settings")

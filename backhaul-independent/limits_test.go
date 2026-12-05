@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"runtime"
+	"runtime/pprof"
 	"sync"
 	"testing"
 	"time"
@@ -15,7 +17,7 @@ import (
 
 // relayPair starts a server and a client over transport and returns the server's TCP
 // ingress for a route to an echo target that answers as data arrives (no FIN wait).
-func relayPair(t *testing.T, transport string, secure bool, idle int) string {
+func relayPair(t testing.TB, transport string, secure bool, idle int) string {
 	t.Helper()
 	addr, _ := relayPairN(t, transport, secure, idle, 0)
 	return addr
@@ -23,13 +25,13 @@ func relayPair(t *testing.T, transport string, secure bool, idle int) string {
 
 // relayPairN is relayPair with carriers mux carriers (0 = default); it also returns the
 // server's carriers.
-func relayPairN(t *testing.T, transport string, secure bool, idle, carriers int) (string, *peerSlot) {
+func relayPairN(t testing.TB, transport string, secure bool, idle, carriers int) (string, *peerSlot) {
 	t.Helper()
 	return relayPairWith(t, transport, secure, idle, func(c *config) { c.Carriers = carriers })
 }
 
 // relayPairWith is relayPairN with the client's config set by client.
-func relayPairWith(t *testing.T, transport string, secure bool, idle int, client func(*config)) (string, *peerSlot) {
+func relayPairWith(t testing.TB, transport string, secure bool, idle int, client func(*config)) (string, *peerSlot) {
 	t.Helper()
 	serverTLS, clientTLS := testTLS(t)
 	backbone, ingress, target := tcpListen(t), tcpListen(t), tcpListen(t)
@@ -337,7 +339,7 @@ func TestMemoryPerFlow(t *testing.T) {
 	for _, m := range []struct {
 		tr   string
 		pool int
-	}{{"tcpmux", 0}, {"tcpmux", 32}, {"wssmux", 0}} {
+	}{{"tcpmux", 0}, {"tcpmux", 32}, {"wssmux", 0}, {"wssmux", 32}} {
 		t.Run(fmt.Sprintf("%s-pool%d", m.tr, m.pool), func(t *testing.T) {
 			serverTLS, clientTLS := testTLS(t)
 			backbone, ingress, target := tcpListen(t), tcpListen(t), tcpListen(t)
@@ -402,6 +404,14 @@ func TestMemoryPerFlow(t *testing.T) {
 			}
 			time.Sleep(time.Second) // pooled connections refill
 			after := settledMemory()
+			if f := os.Getenv("BHI_HEAPPROF"); f != "" {
+				w, _ := os.Create(f + "-" + m.tr + fmt.Sprint(m.pool))
+				pprof.Lookup("heap").WriteTo(w, 0)
+				w.Close()
+				var s runtime.MemStats
+				runtime.ReadMemStats(&s)
+				t.Logf("stack %d KB per flow, heap %d KB per flow, goroutines %d", s.StackInuse/n>>10, s.HeapInuse/n>>10, runtime.NumGoroutine())
+			}
 			per := (after - before) / n
 			t.Logf("%s pool %d: %d KB per idle flow (both ends, heap + stacks); %d on pooled connections", m.tr, m.pool, per>>10, peers.pool.taken.Load())
 			if runtime.GOOS == "linux" && per > 64<<10 {

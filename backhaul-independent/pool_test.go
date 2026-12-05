@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func waitPool(t *testing.T, peers *peerSlot, n int) {
+func waitPool(t testing.TB, peers *peerSlot, n int) {
 	t.Helper()
 	for until := time.Now().Add(5 * time.Second); peers.pool.size() < n; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(until) {

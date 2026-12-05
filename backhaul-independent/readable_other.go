@@ -4,5 +4,9 @@ package main
 
 import "net"
 
-// waitReadable: elsewhere the relay reads at once (the buffer is held while it waits).
-func waitReadable(*net.TCPConn) error { return nil }
+// readWaiter: elsewhere the relay reads at once (the buffer is held while it waits).
+type readWaiter struct{}
+
+func newReadWaiter(*net.TCPConn) *readWaiter { return &readWaiter{} }
+
+func (*readWaiter) wait() error { return nil }

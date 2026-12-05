@@ -91,8 +91,9 @@ func relayTCP(local *net.TCPConn, remote channel, idle time.Duration) {
 
 // relayUp sends what local sends as frames on remote, and an empty frame at local's end.
 func relayUp(local *net.TCPConn, remote channel, watch *idleWatch) error {
+	readable := newReadWaiter(local)
 	for {
-		if err := waitReadable(local); err != nil {
+		if err := readable.wait(); err != nil {
 			return err
 		}
 		bp := chunkPool.Get().(*[]byte)

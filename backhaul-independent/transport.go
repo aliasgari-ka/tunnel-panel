@@ -64,7 +64,8 @@ func (w *webChannel) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (w *webChannel) Close() error                  { return w.conn.Close() }
+func (w *webChannel) Close() error { return w.conn.Close() }
+
 // SetDeadline sets the read and the write deadline. The WebSocket library keeps its own write
 // deadline (SetWriteDeadline) and puts it on the socket before every frame, so clearing only
 // the socket's deadline left an earlier SetWriteDeadline in force: a pooled connection got
@@ -80,6 +81,32 @@ func (w *webChannel) SetReadDeadline(t time.Time) error {
 }
 func (w *webChannel) SetWriteDeadline(t time.Time) error { return w.conn.SetWriteDeadline(t) }
 
+// webWriteBuffer: a WebSocket message of up to this many bytes goes out as one frame (one write
+// to the socket). The client side used gorilla's default 4 KB buffer, so each 32 KB relay chunk
+// went out as 8 frames, 8 TLS records and 8 system calls: two thirds of a wss flow's CPU.
+// Room for the largest smux frame (65535 + an 8-byte header) on the wsmux carriers.
+const webWriteBuffer = 64<<10 + 64
+
+// webWritePool lends the write buffers: a connection holds one only while it writes a message.
+// Each server-side connection kept its own 64 KB read and 64 KB write buffer for life, ~200 KB
+// per idle wss flow at both ends with the pool of ready connections.
+var webWritePool = &sync.Pool{}
+
+// webReadBuffer: a connection's read buffer, kept for its life. It only holds frame headers
+// and small frames: a read of a relay chunk or an smux frame bypasses it (bufio reads straight
+// into the caller's buffer), so 1 KB serves as well as gorilla's 4 KB.
+const webReadBuffer = 1 << 10
+
+func webDialer(dial func(context.Context, string, string) (net.Conn, error), security *tls.Config) *websocket.Dialer {
+	return &websocket.Dialer{NetDialContext: dial, TLSClientConfig: security, HandshakeTimeout: setupTimeout,
+		ReadBufferSize: webReadBuffer, WriteBufferSize: webWriteBuffer, WriteBufferPool: webWritePool}
+}
+
+func webUpgrader() *websocket.Upgrader {
+	return &websocket.Upgrader{HandshakeTimeout: authTimeout,
+		ReadBufferSize: webReadBuffer, WriteBufferSize: webWriteBuffer, WriteBufferPool: webWritePool}
+}
+
 func dialCarrier(ctx context.Context, c config, security *tls.Config) (channel, error) {
 	d := &net.Dialer{Timeout: setupTimeout, Control: carrierControl(c)}
 	if !c.web() {
@@ -93,8 +120,7 @@ func dialCarrier(ctx context.Context, c config, security *tls.Config) (channel, 
 		scheme = "wss"
 	}
 	endpoint := url.URL{Scheme: scheme, Host: c.Address, Path: tunnelPath}
-	ws := websocket.Dialer{NetDialContext: d.DialContext, TLSClientConfig: security, HandshakeTimeout: setupTimeout}
-	conn, response, err := ws.DialContext(ctx, endpoint.String(), nil)
+	conn, response, err := webDialer(d.DialContext, security).DialContext(ctx, endpoint.String(), nil)
 	if err != nil {
 		if response != nil && response.Body != nil {
 			response.Body.Close()
@@ -172,7 +198,7 @@ func serveCarriers(ctx context.Context, listener net.Listener, c config, securit
 			}()
 		}
 	}
-	upgrader := websocket.Upgrader{HandshakeTimeout: authTimeout, ReadBufferSize: 64 << 10, WriteBufferSize: 64 << 10}
+	upgrader := webUpgrader()
 	server := &http.Server{
 		ReadHeaderTimeout: authTimeout, MaxHeaderBytes: 16 << 10,
 		ErrorLog: log.New(io.Discard, "", 0), // scanners' TLS errors are not news
