@@ -63,11 +63,6 @@ func serveTCP(listener net.Listener, r route, peers *peerSlot, slots chan struct
 			}
 			return
 		}
-		p := peers.current()
-		if p == nil {
-			conn.Close()
-			continue
-		}
 		select {
 		case slots <- struct{}{}:
 		default:
@@ -77,6 +72,8 @@ func serveTCP(listener net.Listener, r route, peers *peerSlot, slots chan struct
 		go func() {
 			defer func() { <-slots }()
 			defer conn.Close()
+			// a pooled connection first: it does not need a carrier, so flows keep coming
+			// while every carrier is being redialed
 			if pc := peers.pool.take(); pc != nil {
 				// a connection of its own, opened before the flow came (pool.go)
 				if data, err := openPooled(pc, r); err == nil {
@@ -86,6 +83,10 @@ func serveTCP(listener net.Listener, r route, peers *peerSlot, slots chan struct
 					relayTCP(conn.(*net.TCPConn), data, idle)
 					return
 				}
+			}
+			p := peers.current()
+			if p == nil {
+				return
 			}
 			data, err := p.open(r)
 			if err != nil && p.mux != nil {

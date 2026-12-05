@@ -2,7 +2,13 @@
 
 package main
 
-import "syscall"
+import (
+	"net"
+	"syscall"
+)
 
-// carrierControl: congestion control is set on Linux only.
+// carrierControl: congestion control and the tunnel socket options are set on Linux only.
 func carrierControl(config) func(network, address string, raw syscall.RawConn) error { return nil }
+
+// tuneConn: Linux only.
+func tuneConn(net.Conn) {}

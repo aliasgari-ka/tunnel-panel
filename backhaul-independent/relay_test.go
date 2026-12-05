@@ -98,7 +98,7 @@ func TestControlHeartbeat(t *testing.T) {
 	defer cancel()
 	p := &peer{ctx: ctx, control: server}
 	result := make(chan error, 1)
-	go func() { result <- p.monitor() }()
+	go func() { result <- p.monitor(0) }()
 	command, err := readByte(client)
 	if err != nil || command != cmdPing {
 		t.Fatalf("expected ping, received %d: %v", command, err)
