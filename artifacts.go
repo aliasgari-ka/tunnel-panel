@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,28 +27,124 @@ var cacheDir = "/var/cache/tunnel-panel" // var: tests use a temp dir
 
 var fetchMu sync.Mutex
 
-// goArch maps `uname -m` output to release-asset arch names.
-func goArch(uname string) string {
-	switch strings.TrimSpace(uname) {
-	case "x86_64", "amd64":
-		return "amd64"
-	case "aarch64", "arm64":
-		return "arm64"
-	case "armv7l", "armv6l", "arm":
-		return "arm"
-	case "i386", "i686":
-		return "386"
+// archProbe prints "TP-ARCH <uname -m> <byte order>": the byte order is 1 on a
+// little-endian CPU and 256 on a big-endian one (mips and mips64 report the same uname -m
+// either way). Empty when od is missing.
+const archProbe = `echo "TP-ARCH $(uname -m) $(printf '\001\000' | od -An -tu2 2>/dev/null | tr -d ' ')"`
+
+// helperArches are the CPUs the panel ships its own helpers (tp-agent, the independent relay
+// core) for, in build.sh's names. arm is ARMv7 (GOARM=7), armv5 runs on ARMv5 and ARMv6
+// (GOARM=5), 386 runs on any x86 (GO386=softfloat), mips* are soft-float.
+var helperArches = []string{"amd64", "arm64", "386", "arm", "armv5", "mips", "mipsle", "mips64", "mips64le", "riscv64", "ppc64le", "s390x", "loong64"}
+
+// archFromUname maps `uname -m` (and archProbe's byte order) to a helper arch, or says why it
+// can't.
+func archFromUname(machine, order string) (string, error) {
+	machine = strings.ToLower(strings.TrimSpace(machine))
+	order = strings.TrimSpace(order)
+	endian := func(be, le string) (string, error) {
+		switch order {
+		case "1":
+			return le, nil
+		case "256":
+			return be, nil
+		}
+		return "", fmt.Errorf("server CPU %q: could not tell its byte order (is od installed?)", machine)
 	}
-	return "amd64"
+	switch {
+	case machine == "x86_64" || machine == "amd64" || machine == "x64":
+		return "amd64", nil
+	case machine == "aarch64" || machine == "arm64" || machine == "armv8" || machine == "armv8-a":
+		return "arm64", nil
+	case machine == "i386" || machine == "i486" || machine == "i586" || machine == "i686" || machine == "x86" || machine == "i86pc":
+		return "386", nil
+	case strings.HasPrefix(machine, "armv7") || machine == "armv8l" || machine == "armhf" || machine == "arm":
+		return "arm", nil
+	case strings.HasPrefix(machine, "armv5") || strings.HasPrefix(machine, "armv6"):
+		return "armv5", nil
+	case machine == "mips" || machine == "mipsel" || machine == "mipsle":
+		if machine != "mips" {
+			return "mipsle", nil
+		}
+		return endian("mips", "mipsle")
+	case machine == "mips64" || machine == "mips64el" || machine == "mips64le":
+		if machine != "mips64" {
+			return "mips64le", nil
+		}
+		return endian("mips64", "mips64le")
+	case machine == "riscv64":
+		return "riscv64", nil
+	case machine == "ppc64le":
+		return "ppc64le", nil
+	case machine == "s390x":
+		return "s390x", nil
+	case machine == "loongarch64" || machine == "loong64":
+		return "loong64", nil
+	case machine == "":
+		return "", fmt.Errorf("could not read the server's CPU type (uname -m)")
+	}
+	return "", fmt.Errorf("server CPU %q is not supported: the panel has builds for x86_64, i686, aarch64, armv5-armv7, mips/mipsel, mips64/mips64el, riscv64, ppc64le, s390x and loongarch64", machine)
+}
+
+// archShell sets $A to the helper arch the way archFromUname does, in shell (the agent
+// install script runs before the panel can ask anything); an unknown CPU stops it.
+const archShell = `tp_m=$(uname -m); tp_o=$(printf '\001\000' | od -An -tu2 2>/dev/null | tr -d ' ')
+case "$tp_m" in
+  x86_64|amd64|x64) A=amd64 ;;
+  aarch64|arm64|armv8|armv8-a) A=arm64 ;;
+  i386|i486|i586|i686|x86|i86pc) A=386 ;;
+  armv7*|armv8l|armhf|arm) A=arm ;;
+  armv5*|armv6*) A=armv5 ;;
+  mipsel|mipsle) A=mipsle ;;
+  mips) if [ "$tp_o" = 1 ]; then A=mipsle; elif [ "$tp_o" = 256 ]; then A=mips; else echo "could not tell this CPU's byte order (install od)"; exit 1; fi ;;
+  mips64el|mips64le) A=mips64le ;;
+  mips64) if [ "$tp_o" = 1 ]; then A=mips64le; elif [ "$tp_o" = 256 ]; then A=mips64; else echo "could not tell this CPU's byte order (install od)"; exit 1; fi ;;
+  riscv64) A=riscv64 ;;
+  ppc64le) A=ppc64le ;;
+  s390x) A=s390x ;;
+  loongarch64|loong64) A=loong64 ;;
+  *) echo "this server's CPU ($tp_m) is not supported by tp-agent"; exit 1 ;;
+esac`
+
+// goArch maps `uname -m` output to release-asset arch names; a CPU it doesn't know is
+// amd64 (the callers that need a clear error use archFromUname).
+func goArch(uname string) string {
+	a, err := archFromUname(uname, "1")
+	if err != nil {
+		return "amd64"
+	}
+	return a
+}
+
+// parseArchProbe reads archProbe's line out of out: found is false when there is none.
+func parseArchProbe(out string) (arch string, found bool, err error) {
+	for _, l := range strings.Split(out, "\n") {
+		f := strings.Fields(l)
+		if len(f) >= 1 && f[0] == "TP-ARCH" {
+			machine, order := "", ""
+			if len(f) >= 2 {
+				machine = f[1]
+			}
+			if len(f) >= 3 {
+				order = f[2]
+			}
+			a, err := archFromUname(machine, order)
+			return a, true, err
+		}
+	}
+	return "", false, nil
 }
 
 func hostArch(ctx context.Context, h Host) (string, error) {
-	out, err := h.Run(ctx, "uname -m", nil)
+	out, err := h.Run(ctx, archProbe, nil)
 	if err != nil {
 		return "", err
 	}
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	return goArch(lines[len(lines)-1]), nil
+	a, found, err := parseArchProbe(out)
+	if !found {
+		return "", fmt.Errorf("could not read the server's CPU type")
+	}
+	return a, err
 }
 
 // ensureArtifact returns the bytes for an artifact built for arch, fetching into the cache if needed.
@@ -91,6 +189,8 @@ func helperBytes(name, arch string) ([]byte, error) {
 	for _, get := range []func() ([]byte, error){
 		func() ([]byte, error) { return os.ReadFile(filepath.Join(helpersDir(), file)) },
 		func() ([]byte, error) { return assetBytes(file) },
+		// the less common CPUs' builds are embedded gzipped (build.sh): ~60 % smaller
+		func() ([]byte, error) { return gunzipAsset(file + ".gz") },
 	} {
 		if b, err := get(); err == nil && len(b) > 0 {
 			// a v1.x Premium core (old [server]/[client] format) can't run the v2 method
@@ -101,6 +201,24 @@ func helperBytes(name, arch string) ([]byte, error) {
 		}
 	}
 	return nil, fmt.Errorf("helper %s is not available for %s", name, arch)
+}
+
+// gunzipAsset reads an embedded gzipped helper.
+func gunzipAsset(name string) ([]byte, error) {
+	b, err := assetBytes(name)
+	if err != nil || len(b) == 0 {
+		return nil, fmt.Errorf("no %s", name)
+	}
+	return gunzipBytes(b)
+}
+
+func gunzipBytes(b []byte) ([]byte, error) {
+	zr, err := gzip.NewReader(bytes.NewReader(b))
+	if err != nil {
+		return nil, err
+	}
+	defer zr.Close()
+	return io.ReadAll(io.LimitReader(zr, 256<<20))
 }
 
 // jobLogf logs into j (nil-safe).

@@ -1,0 +1,57 @@
+name: arches
+
+# The panel's own helpers (the independent relay core and tp-agent) run on the servers, which
+# may be any of these CPUs. Each is cross-compiled and its tests run under qemu-user (binfmt).
+on:
+  pull_request:
+    paths: ['backhaul-independent/**', 'cmd/tp-agent/**', 'internal/**', 'build.sh', '.github/**']
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64, '386', arm, armv5, mips, mipsle, mips64, mips64le, riscv64, ppc64le, s390x, loong64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: qemu-user (binfmt)
+        if: matrix.arch != 'amd64'
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: all
+      - name: Cross-compile and test under qemu
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          case "$ARCH" in
+            arm) export GOARCH=arm GOARM=7 ;;
+            armv5) export GOARCH=arm GOARM=5 ;;
+            386) export GOARCH=386 GO386=softfloat ;;
+            mips|mipsle) export GOARCH=$ARCH GOMIPS=softfloat ;;
+            mips64|mips64le) export GOARCH=$ARCH GOMIPS64=softfloat ;;
+            *) export GOARCH=$ARCH ;;
+          esac
+          export CGO_ENABLED=0 GOOS=linux
+          go env GOARCH GOARM GO386 GOMIPS GOMIPS64
+          go build -trimpath -ldflags "-s -w" -o /tmp/tp-agent ./cmd/tp-agent
+          (cd backhaul-independent && go build -mod=vendor -trimpath -ldflags "-s -w" -o /tmp/core . && go vet -mod=vendor .)
+          file /tmp/tp-agent /tmp/core
+          # the binaries start on this CPU (their usage text, not an exec format error)
+          /tmp/core -h 2>&1 | tee /tmp/out || true
+          grep -q "config" /tmp/out
+          /tmp/tp-agent -h 2>&1 | head -5 | tee /tmp/out || true
+          grep -qi "usage\|flag\|-" /tmp/out
+          # qemu is ~5-20x slower: give the timing tests room
+          (cd backhaul-independent && go test -mod=vendor -count=1 -timeout 30m .)
+          go test -count=1 -timeout 20m ./internal/... ./cmd/tp-agent/...

@@ -30,6 +30,7 @@ func main() {
 		fmt.Println("configuration valid")
 		return
 	}
+	tuneForMemory()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if c.Role == "server" {

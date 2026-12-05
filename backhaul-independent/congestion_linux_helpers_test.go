@@ -1,4 +1,6 @@
-//go:build linux
+//go:build linux && !386
+
+// (not 386: it has no SYS_GETSOCKOPT, only socketcall; the code under test is the same)
 
 package main
 

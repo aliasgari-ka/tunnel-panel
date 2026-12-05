@@ -41,6 +41,8 @@ func (h *h2Host) Run(ctx context.Context, s string, _ func(string)) (string, err
 	switch {
 	case strings.Contains(s, "echo TP-TEARDOWN-DONE"):
 		return "TP-TEARDOWN-DONE\n", nil
+	case s == archProbe:
+		return "TP-ARCH x86_64 1\n", nil
 	case strings.HasPrefix(s, "uname -m"):
 		return "x86_64\n", nil
 	case strings.Contains(s, "echo OK ") && strings.Contains(s, "probe rtt"):
