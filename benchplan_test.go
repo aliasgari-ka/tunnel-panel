@@ -75,7 +75,7 @@ func TestBenchPlanEveryMethod(t *testing.T) {
 	if planHas(q, "gre") || planWhy(q, "gre") != benchRouteOff || len(q.Off) != 0 {
 		t.Errorf("without all: gre measured=%v why=%q off=%v", planHas(q, "gre"), planWhy(q, "gre"), q.Off)
 	}
-	optIn := 0 // methods the automatic run never takes up by itself (BackPack v2)
+	optIn := 0 // methods the automatic run never takes up by itself (BackPack v2, the independent relay)
 	for _, m := range methods {
 		if m.OptIn && supportsFamily(m, "v4") {
 			optIn++
@@ -84,7 +84,7 @@ func TestBenchPlanEveryMethod(t *testing.T) {
 			}
 		}
 	}
-	if optIn != 3 || len(q.Methods) != len(p.Methods)-3-optIn {
+	if optIn != 4 || len(q.Methods) != len(p.Methods)-3-optIn {
 		t.Errorf("without all: %d methods, want %d (%d opt-in)", len(q.Methods), len(p.Methods)-3-optIn, optIn)
 	}
 	// another route's choices don't count

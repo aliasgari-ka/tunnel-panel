@@ -35,12 +35,12 @@ func TestMethodKins(t *testing.T) {
 			t.Errorf("%s alone: kin %q/%q/%q", m.ID, m.Kin, m.KinTitle, m.Variant)
 		}
 	}
-	// 23 methods, 12 in the UI
+	// 24 methods, 13 in the UI (the independent relay is its own)
 	kins := map[string]bool{}
 	for _, m := range methods {
 		kins[m.Kin] = true
 	}
-	if len(methods) != 23 || len(kins) != 12 {
-		t.Errorf("%d methods in %d kins, want 23 in 12", len(methods), len(kins))
+	if len(methods) != 24 || len(kins) != 13 {
+		t.Errorf("%d methods in %d kins, want 24 in 13", len(methods), len(kins))
 	}
 }
