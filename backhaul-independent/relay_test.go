@@ -202,7 +202,7 @@ func TestEndToEnd(t *testing.T) {
 	}
 }
 
-func tcpListen(t *testing.T) *net.TCPListener {
+func tcpListen(t testing.TB) *net.TCPListener {
 	t.Helper()
 	l, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
@@ -290,7 +290,7 @@ func exchangeUDP(t *testing.T, address *net.UDPAddr, payload []byte) {
 	}
 }
 
-func testTLS(t *testing.T) (*tls.Config, *tls.Config) {
+func testTLS(t testing.TB) (*tls.Config, *tls.Config) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -312,6 +312,12 @@ func testTLS(t *testing.T) (*tls.Config, *tls.Config) {
 	}
 	roots := x509.NewCertPool()
 	roots.AddCert(parsed)
-	return &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}},
-		&tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ServerName: "127.0.0.1"}
+	return &tls.Config{MinVersion: tls.VersionTLS12, DynamicRecordSizingDisabled: fullRecords, Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}},
+		&tls.Config{MinVersion: tls.VersionTLS12, DynamicRecordSizingDisabled: fullRecords, RootCAs: roots, ServerName: "127.0.0.1"}
 }
+
+// fullRecords: the test TLS configs send full records from the start, as tlsConfig does.
+var fullRecords = func() bool {
+	t, _ := config{Role: "client", Transport: "tcpmux", Address: "127.0.0.1:1"}.tlsConfig()
+	return t.DynamicRecordSizingDisabled
+}()

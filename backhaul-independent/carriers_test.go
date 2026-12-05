@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-func waitCarriers(t *testing.T, peers *peerSlot, n int) {
+func waitCarriers(t testing.TB, peers *peerSlot, n int) {
 	t.Helper()
 	for until := time.Now().Add(5 * time.Second); peers.ready() != n; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(until) {

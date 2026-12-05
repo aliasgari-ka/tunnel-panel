@@ -31,6 +31,7 @@ func main() {
 		return
 	}
 	tuneForMemory()
+	startProfile()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if c.Role == "server" {
