@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"crypto/x509"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -120,5 +121,28 @@ func TestIndependentRelayHSOptIn(t *testing.T) {
 	tn.Paths = append(tn.Paths, HSPath{Method: independentRelayID, Family: "v4", Index: 14})
 	if !a.hsCandidate(tn, m, "v4") {
 		t.Fatal("a relay path picked by hand is not kept")
+	}
+}
+
+// As a hot-standby path the relay's ports carry a destination host (the switcher's probe
+// port, "N=127.0.0.1:P"): it must build, and forward the probe port to that host.
+func TestIndependentRelayAsHotStandbyPath(t *testing.T) {
+	m := methodByID[independentRelayID]
+	tun := &Tunnel{ID: "2b5ab96922ab", Name: "hs", Family: "v4", Index: 2, Ports: "23122", HotStandby: true}
+	pt := pathTunnel(tun, HSPath{Method: independentRelayID, Family: "v4", Index: 104})
+	if !strings.Contains(pt.Ports, "=127.0.0.1:") {
+		t.Fatalf("path ports %q carry no probe destination host", pt.Ports)
+	}
+	ir, kh, err := buildPlans(m, pt, &Server{IPv4: "192.0.2.10"}, &Server{IPv4: "192.0.2.11"}, Settings{})
+	if err != nil {
+		t.Fatalf("relay as a hot-standby path: %v", err)
+	}
+	dir := tunnelDir(pt)
+	probe := strconv.Itoa(hsInternal(HSPath{Index: 104}, 19))
+	if srv := string(ir.Files[dir+"/independent.toml"].Content); !strings.Contains(srv, `address = "0.0.0.0:`+probe+`"`) {
+		t.Errorf("server config does not listen on the probe port %s:\n%s", probe, srv)
+	}
+	if cli := string(kh.Files[dir+"/independent.toml"].Content); !strings.Contains(cli, `address = "127.0.0.1:`+strconv.Itoa(hsProbePort(tun))+`"`) {
+		t.Errorf("client config does not reach the probe target:\n%s", cli)
 	}
 }
