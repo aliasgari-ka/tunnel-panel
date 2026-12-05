@@ -72,7 +72,7 @@ func (w *webChannel) SetReadDeadline(t time.Time) error {
 func (w *webChannel) SetWriteDeadline(t time.Time) error { return w.conn.SetWriteDeadline(t) }
 
 func dialCarrier(ctx context.Context, c config, security *tls.Config) (channel, error) {
-	d := &net.Dialer{Timeout: setupTimeout}
+	d := &net.Dialer{Timeout: setupTimeout, Control: carrierControl(c)}
 	if !c.web() {
 		if security == nil {
 			return d.DialContext(ctx, "tcp", c.Address)

@@ -136,3 +136,16 @@ func (s *peerSlot) snapshot() string {
 	}
 	return out
 }
+
+func TestCongestionSetting(t *testing.T) {
+	if (config{}).congestion() != "bbr" || (config{Congestion: "system"}).congestion() != "" || (config{Congestion: "cubic"}).congestion() != "cubic" {
+		t.Fatal("congestion defaults")
+	}
+	for name, ok := range map[string]bool{"": true, "bbr": true, "system": true, "cubic": true, "BBR;rm": false, "averyveryverylongname": false} {
+		c := config{Role: "client", Transport: "tcpmux", Address: "127.0.0.1:1", TokenEnv: "X", token: testSecret, Congestion: name,
+			Routes: []route{{"s", "tcp", "127.0.0.1:80"}}}
+		if err := c.validate(); (err == nil) != ok {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+}

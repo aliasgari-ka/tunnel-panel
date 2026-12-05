@@ -38,9 +38,11 @@ type config struct {
 	Carriers int `toml:"carriers"`
 	// StreamWindowKB: smux receive window per flow in KiB (0 = defaultWindow). One flow's speed
 	// is at most window / round trip.
-	StreamWindowKB int     `toml:"stream_window_kb"`
-	Routes         []route `toml:"route"`
-	token          string
+	StreamWindowKB int `toml:"stream_window_kb"`
+	// Congestion: TCP congestion control of the carriers ("" = bbr, "system" = kernel default).
+	Congestion string  `toml:"congestion"`
+	Routes     []route `toml:"route"`
+	token      string
 }
 
 const (
@@ -76,6 +78,19 @@ func (c config) carriers() int {
 	}
 	return defaultCarriers
 }
+
+// congestion is the carriers' congestion control, "" for the kernel default.
+func (c config) congestion() string {
+	switch c.Congestion {
+	case "":
+		return "bbr"
+	case "system":
+		return ""
+	}
+	return c.Congestion
+}
+
+var congestionName = regexp.MustCompile("^[a-z0-9_]{1,15}$")
 
 func (c config) streamWindow() int {
 	if c.StreamWindowKB > 0 {
@@ -144,6 +159,9 @@ func (c config) validate() error {
 	}
 	if c.StreamWindowKB != 0 && (c.StreamWindowKB < 64 || c.StreamWindowKB > 65536) {
 		return errors.New("stream_window_kb must be 64-65536")
+	}
+	if c.Congestion != "" && !congestionName.MatchString(c.Congestion) {
+		return errors.New("congestion must be a kernel congestion control name (bbr, cubic) or system")
 	}
 	if len(c.Routes) == 0 {
 		return errors.New("at least one route is required")

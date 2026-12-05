@@ -35,6 +35,8 @@ func init() {
 				Help: "mux transports: this many encrypted connections share the users' connections (1-16). One that resets takes only its share of the connections with it, and the tunnel is not capped by one connection's window."},
 			{Key: "stream_window", Label: "Window per connection (KB)", Type: "number", Default: "8192",
 				Help: "mux transports: how much one connection may have in flight (64-65536). One connection's speed is at most window / round trip: 8192 KB is ~300 Mbit/s on a 105 ms route (England), 2048 KB was ~80."},
+			{Key: "congestion", Label: "Congestion control", Type: "select", Default: "bbr", Options: []string{"bbr", "cubic", "system"},
+				Help: "TCP congestion control of the relay's own connections only (the server's other traffic keeps its setting). bbr keeps speed through random loss; cubic halves it at each loss; system = the server's default."},
 			{Key: "tunnel_port", Label: "Tunnel port", Type: "number", Help: "blank = auto, unique per tunnel"},
 			{Key: "idle_timeout", Label: "Idle timeout (s)", Type: "number", Default: "600", Help: "a connection that passes nothing either way this long is closed"},
 			{Key: "accept_udp", Label: "Forward UDP too", Type: "bool", Default: "false"},
@@ -69,6 +71,14 @@ func independentPlans(c *buildCtx) (ir, kh SidePlan, err error) {
 	window, err := independentNumber(c.Opt("stream_window"), 8192, 64, 65536, "window per connection (KB)")
 	if err != nil {
 		return ir, kh, err
+	}
+	congestion := c.Opt("congestion")
+	switch congestion {
+	case "":
+		congestion = "bbr"
+	case "bbr", "cubic", "system":
+	default:
+		return ir, kh, fmt.Errorf("unsupported independent relay congestion control")
 	}
 	port := portOr(c.Opt("tunnel_port"), c.D.BasePort)
 	control, err := strconv.Atoi(port)
@@ -115,8 +125,8 @@ func independentPlans(c *buildCtx) (ir, kh SidePlan, err error) {
 	dir := tunnelDir(c.T)
 	configPath, envPath := dir+"/independent.toml", dir+"/independent.env"
 	token := []byte("BACKHAUL_RELAY_TOKEN=" + c.T.secret("independent-token") + "\n")
-	common := fmt.Sprintf("transport = %q\ntoken_env = \"BACKHAUL_RELAY_TOKEN\"\nidle_timeout = %d\ncarriers = %d\nstream_window_kb = %d\n",
-		transport, idle, carriers, window)
+	common := fmt.Sprintf("transport = %q\ntoken_env = \"BACKHAUL_RELAY_TOKEN\"\nidle_timeout = %d\ncarriers = %d\nstream_window_kb = %d\ncongestion = %q\n",
+		transport, idle, carriers, window, congestion)
 	server := fmt.Sprintf("role = \"server\"\naddress = %q\n", net.JoinHostPort(bind, port)) + common +
 		"certificate = \"independent.crt\"\nprivate_key = \"independent.key\"\n" + serverRoutes.String()
 	client := fmt.Sprintf("role = \"client\"\naddress = %q\n", net.JoinHostPort(c.D.IRPub, port)) + common +

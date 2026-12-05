@@ -165,14 +165,17 @@ func TestIndependentRelayCarriersWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, conf := range []string{srv, cli} {
-		if !strings.Contains(conf, "carriers = 4\n") || !strings.Contains(conf, "stream_window_kb = 8192\n") {
+		if !strings.Contains(conf, "carriers = 4\n") || !strings.Contains(conf, "stream_window_kb = 8192\n") || !strings.Contains(conf, "congestion = \"bbr\"\n") {
 			t.Errorf("defaults missing:\n%s", conf)
 		}
 	}
 	if _, cli, _ = build(map[string]string{"carriers": "8", "stream_window": "16384"}); !strings.Contains(cli, "carriers = 8\n") || !strings.Contains(cli, "stream_window_kb = 16384\n") {
 		t.Errorf("options not written:\n%s", cli)
 	}
-	for _, bad := range []map[string]string{{"carriers": "0"}, {"carriers": "17"}, {"stream_window": "32"}, {"stream_window": "x"}} {
+	if srv, _, _ = build(map[string]string{"congestion": "system"}); !strings.Contains(srv, "congestion = \"system\"\n") {
+		t.Errorf("congestion not written:\n%s", srv)
+	}
+	for _, bad := range []map[string]string{{"congestion": "bbr;x"}, {"carriers": "0"}, {"carriers": "17"}, {"stream_window": "32"}, {"stream_window": "x"}} {
 		if _, _, err := build(bad); err == nil {
 			t.Errorf("%v accepted", bad)
 		}
