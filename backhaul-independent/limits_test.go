@@ -414,8 +414,14 @@ func TestMemoryPerFlow(t *testing.T) {
 			}
 			per := (after - before) / n
 			t.Logf("%s pool %d: %d KB per idle flow (both ends, heap + stacks); %d on pooled connections", m.tr, m.pool, per>>10, peers.pool.taken.Load())
-			if runtime.GOOS == "linux" && per > 64<<10 {
-				t.Fatalf("%d KB per idle flow, want at most 64", per>>10)
+			// a pooled WebSocket flow also holds two WebSocket conns and their 1 KB readers
+			// (amd64 ~53 KB; ppc64le 64; it was 264 with 64 KB buffers per conn)
+			limit := uint64(64)
+			if m.tr == "wssmux" && m.pool > 0 {
+				limit = 80
+			}
+			if runtime.GOOS == "linux" && per > limit<<10 {
+				t.Fatalf("%d KB per idle flow, want at most %d", per>>10, limit)
 			}
 		})
 	}
