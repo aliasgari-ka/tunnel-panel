@@ -884,7 +884,7 @@ func (s *Server2) servers(w http.ResponseWriter, r *http.Request) {
 			in.CreatedAt = time.Now().Unix()
 			in.HostKey, in.AgentToken, in.Prepared = "", "", false
 			// state only the panel sets: never taken from the form
-			in.Igproxy, in.Provisioned, in.Arch, in.OS, in.LastPath, in.HW = false, 0, "", "", "", nil
+			in.Igproxy, in.Provisioned, in.Arch, in.OS, in.LastPath, in.HW, in.KBuf = false, 0, "", "", "", nil, nil
 			// a country typed in the add form is a manual one; none = detected from the IP
 			in.Country, in.City, in.CountryIP = normCC(in.Country), "", ""
 			in.CountryManual = in.Country != ""

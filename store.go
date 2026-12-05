@@ -85,6 +85,8 @@ type Server struct {
 	AdBlock string `json:"adBlock,omitempty"`
 	// HW: its cores, RAM and disk, from the once-a-minute resource check (hardware.go)
 	HW *Hardware `json:"hw,omitempty"`
+	// KBuf: the kernel buffer guard's last report (kbufguard.go)
+	KBuf *KBufState `json:"kbuf,omitempty"`
 }
 
 // Tunnel links one Iran server with this (foreign) server.

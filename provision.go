@@ -265,6 +265,7 @@ func (a *App) Prepare(srv *Server) (*Job, error) {
 		a.ensureAbuseGuard(ctx, srv, h, j) // foreign side only: blocks what brings providers' abuse notices
 		a.ensureDNSPin(ctx, srv, h, j)     // foreign side, the admin's: a DNS-leak test shows one resolver, the server itself
 		if srv != nil {
+			a.ensureKBufGuard(ctx, srv, h, j) // both sides: TCP buffers kept inside a safe share of RAM
 			a.ensurePanelKey(ctx, srv, h, j) // the panel's own SSH key (admin servers only)
 			_ = a.store.Update(func(st *State) error {
 				if x := a.store.serverLocked(st, srv.ID); x != nil {
