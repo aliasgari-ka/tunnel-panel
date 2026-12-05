@@ -39,6 +39,9 @@ type config struct {
 	// StreamWindowKB: smux receive window per flow in KiB (0 = defaultWindow). One flow's speed
 	// is at most window / round trip.
 	StreamWindowKB int `toml:"stream_window_kb"`
+	// Pool: idle connections the client keeps open for new TCP flows, one flow each
+	// (0 = none, at most maxPool). See pool.go.
+	Pool int `toml:"pool"`
 	// Congestion: TCP congestion control of the carriers ("" = bbr, "system" = kernel default).
 	Congestion string  `toml:"congestion"`
 	Routes     []route `toml:"route"`
@@ -159,6 +162,9 @@ func (c config) validate() error {
 	}
 	if c.StreamWindowKB != 0 && (c.StreamWindowKB < 64 || c.StreamWindowKB > 65536) {
 		return errors.New("stream_window_kb must be 64-65536")
+	}
+	if c.Pool < 0 || c.Pool > maxPool {
+		return fmt.Errorf("pool must be 0-%d", maxPool)
 	}
 	if c.Congestion != "" && !congestionName.MatchString(c.Congestion) {
 		return errors.New("congestion must be a kernel congestion control name (bbr, cubic) or system")

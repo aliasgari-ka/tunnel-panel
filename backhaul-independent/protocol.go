@@ -14,6 +14,7 @@ import (
 const (
 	roleControl    byte = 1
 	roleData       byte = 2
+	rolePool       byte = 3 // an idle pooled connection: the next TCP flow's route header comes on it
 	cmdPing        byte = 1
 	cmdPong        byte = 2
 	cmdOpen        byte = 3
@@ -93,7 +94,8 @@ func authenticateServer(conn channel, c config) (byte, ticket, error) {
 	role := hello[len(versionMagic)]
 	copy(id[:], hello[len(versionMagic)+1:])
 	if string(hello[:len(versionMagic)]) != versionMagic ||
-		(role != roleControl && role != roleData) ||
+		(role != roleControl && role != roleData && role != rolePool) ||
+		(role == rolePool && id != (ticket{})) ||
 		(role == roleControl && !controlID(id, c)) || (role == roleData && c.mux()) {
 		return 0, id, errAuthentication
 	}

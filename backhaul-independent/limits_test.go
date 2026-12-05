@@ -24,6 +24,12 @@ func relayPair(t *testing.T, transport string, secure bool, idle int) string {
 // server's carriers.
 func relayPairN(t *testing.T, transport string, secure bool, idle, carriers int) (string, *peerSlot) {
 	t.Helper()
+	return relayPairWith(t, transport, secure, idle, func(c *config) { c.Carriers = carriers })
+}
+
+// relayPairWith is relayPairN with the client's config set by client.
+func relayPairWith(t *testing.T, transport string, secure bool, idle int, client func(*config)) (string, *peerSlot) {
+	t.Helper()
 	serverTLS, clientTLS := testTLS(t)
 	backbone, ingress, target := tcpListen(t), tcpListen(t), tcpListen(t)
 	go func() {
@@ -41,7 +47,8 @@ func relayPairN(t *testing.T, transport string, secure bool, idle, carriers int)
 	start := func(fn func()) { workers.Add(1); go func() { defer workers.Done(); fn() }() }
 	sc := config{Role: "server", Transport: transport, Address: backbone.Addr().String(), token: testSecret, IdleTimeout: idle}
 	cc := config{Role: "client", Transport: transport, Address: sc.Address, token: testSecret, IdleTimeout: idle,
-		Carriers: carriers, Routes: []route{{"stream", "tcp", target.Addr().String()}}}
+		Routes: []route{{"stream", "tcp", target.Addr().String()}}}
+	client(&cc)
 	var sTLS, cTLS *tls.Config
 	if secure {
 		sTLS, cTLS = serverTLS, clientTLS
