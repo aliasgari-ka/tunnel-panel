@@ -173,7 +173,8 @@ func TestEndToEnd(t *testing.T) {
 				}
 				time.Sleep(5 * time.Millisecond)
 			}
-			peer := peers.current()
+			waitCarriers(t, peers, cc.carriers())
+			before := peers.snapshot()
 			wrong, err := net.DialTimeout("tcp", mismatchIngress.Addr().String(), time.Second)
 			if err != nil {
 				t.Fatal(err)
@@ -187,7 +188,7 @@ func TestEndToEnd(t *testing.T) {
 			if e, ok := err.(net.Error); ok && e.Timeout() {
 				t.Fatal("unknown route was not promptly rejected")
 			}
-			if peers.current() != peer {
+			if after := peers.snapshot(); after != before {
 				t.Fatal("unknown route replaced the control connection")
 			}
 			for i := 1; i <= 3; i++ {

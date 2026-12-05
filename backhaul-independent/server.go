@@ -76,6 +76,13 @@ func serveTCP(listener net.Listener, r route, peers *peerSlot, slots chan struct
 			defer func() { <-slots }()
 			defer conn.Close()
 			data, err := p.open(r)
+			if err != nil && p.mux != nil {
+				// that carrier just went down: the flow takes another one instead of failing
+				if q := peers.pick(p); q != nil {
+					p = q
+					data, err = q.open(r)
+				}
+			}
 			if err != nil {
 				return
 			}
