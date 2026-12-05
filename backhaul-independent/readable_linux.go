@@ -5,7 +5,6 @@ package main
 import (
 	"net"
 	"syscall"
-	"unsafe"
 )
 
 // readWaiter blocks until a TCP connection has a byte, an end of stream or an error to read,
@@ -48,11 +47,9 @@ func (w *readWaiter) readable(fd uintptr) bool {
 	}
 	w.woken = true
 	for {
-		// recvfrom without a source address (syscall.Recvfrom allocates one per call)
-		_, _, errno := syscall.Syscall6(syscall.SYS_RECVFROM, fd, uintptr(unsafe.Pointer(&w.peek[0])), 1,
-			syscall.MSG_PEEK|syscall.MSG_DONTWAIT, 0, 0)
-		if errno != syscall.EINTR {
-			return errno != syscall.EAGAIN // data, EOF or an error: the Read after reports it
+		err := peekByte(fd, &w.peek)
+		if err != syscall.EINTR {
+			return err != syscall.EAGAIN // data, EOF or an error: the Read after reports it
 		}
 	}
 }
