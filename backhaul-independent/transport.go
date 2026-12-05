@@ -65,7 +65,16 @@ func (w *webChannel) Write(p []byte) (int, error) {
 }
 
 func (w *webChannel) Close() error                  { return w.conn.Close() }
-func (w *webChannel) SetDeadline(t time.Time) error { return w.conn.UnderlyingConn().SetDeadline(t) }
+// SetDeadline sets the read and the write deadline. The WebSocket library keeps its own write
+// deadline (SetWriteDeadline) and puts it on the socket before every frame, so clearing only
+// the socket's deadline left an earlier SetWriteDeadline in force: a pooled connection got
+// one for its route header and every flow on it broke 10 s later (Finland, wssmux, 12-05).
+func (w *webChannel) SetDeadline(t time.Time) error {
+	if err := w.conn.SetWriteDeadline(t); err != nil {
+		return err
+	}
+	return w.conn.UnderlyingConn().SetDeadline(t)
+}
 func (w *webChannel) SetReadDeadline(t time.Time) error {
 	return w.conn.UnderlyingConn().SetReadDeadline(t)
 }
