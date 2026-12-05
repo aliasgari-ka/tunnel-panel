@@ -515,7 +515,7 @@ const (
 
 // hsSwitcher is the switcher's loop (bash, on the Iran server); settings come from conf.
 const hsSwitcher = `#!/bin/bash
-# tp-switcher 16
+# tp-switcher 17
 # Hot-standby switcher (mode file: auto | manual). Checks every path end to end and keeps
 # the users' ports on the best working one. Events go to events.log (epoch kind from to reason).
 # A new path list (conf, targets, keys) is taken on SIGHUP, without a restart: what is known
@@ -615,7 +615,22 @@ measure() { # measure <kind> <from> <why> <k...>: speed tests in the background
         [ "$r" = ok ] && q="$rt ${ls:--1}"
       fi
       s=$(timeout 20 $P probe speed -addr ${A[$k]} -max $SPMB -secs 10 2>/dev/null); echo "$k ${s:-0} $q"
-    done > cmp.tmp.$cmpid; mv cmp.tmp.$cmpid cmp.done.$cmpid ) &
+    done > cmp.tmp.$cmpid
+    # loss on the users' path is read a second time before it can move them: the 20 pings are
+    # one moment, and the paths are measured one after another, so a burst on the route during
+    # the first path's pings read as that path's loss alone (seen live, xe107: 55 % on a path
+    # whose speed test right after gave 156 Mbit/s and that read 0 % minutes later; the users
+    # were moved to a path at 24 Mbit/s). The lower of the two readings counts.
+    if [ $kind = cmp ]; then
+      read -r k s frt fls < cmp.tmp.$cmpid
+      if [ "$k" = "$from" ] && [ -n "${H[$k]}" ] && [ "${fls:--}" != - ] && [ $((fls * 10)) -ge $LOSSBAD ] 2>/dev/null; then
+        read -r r rt jt ls <<< "$(timeout 15 $P probe check -addr ${A[$k]} -n 3 -ping ${H[$k]} -pn 20 2>/dev/null)"
+        if [ "$r" = ok ] && [ "${ls:--1}" -ge 0 ] 2>/dev/null && [ "$ls" -lt "$fls" ]; then
+          { echo "$k $s $rt $ls"; tail -n +2 cmp.tmp.$cmpid; } > cmp.tmp.$cmpid.2 && mv cmp.tmp.$cmpid.2 cmp.tmp.$cmpid
+        fi
+      fi
+    fi
+    mv cmp.tmp.$cmpid cmp.done.$cmpid ) &
   cmppid=$!
 }
 # cmpcancel: drop the run in flight (and whatever an older one left)
