@@ -36,7 +36,7 @@ func init() {
 			{Key: "stream_window", Label: "Window per connection (KB)", Type: "number", Default: "8192",
 				Help: "mux transports: how much one connection may have in flight (64-65536). One connection's speed is at most window / round trip: 8192 KB is ~300 Mbit/s on a 105 ms route (England), 2048 KB was ~80."},
 			{Key: "pool", Label: "Ready connections", Type: "number", Default: "32",
-				Help: "connections the foreign server keeps open in advance (0-32): each new user connection gets one of its own, so a single download starts at full speed instead of sharing a carrier whose speed estimate is low. 0 = every connection rides the carriers. When they run out, connections ride the carriers."},
+				Help: "connections the foreign server keeps open in advance, at least (0-32): each new user connection gets one of its own, so a single download starts at full speed instead of sharing a carrier whose speed estimate is low. While new connections come fast the pool grows on its own (about 4 s worth of them, up to 1024) and shrinks again slowly. 0 = no pool: every connection rides the carriers. When they run out, connections ride the carriers."},
 			{Key: "congestion", Label: "Congestion control", Type: "select", Default: "bbr", Options: []string{"bbr", "cubic", "system"},
 				Help: "TCP congestion control of the relay's own connections only (the server's other traffic keeps its setting). bbr keeps speed through random loss; cubic halves it at each loss; system = the server's default."},
 			{Key: "tunnel_port", Label: "Tunnel port", Type: "number", Help: "blank = auto, unique per tunnel"},

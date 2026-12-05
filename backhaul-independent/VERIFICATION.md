@@ -54,3 +54,24 @@ Load tool: N connections opened at once, each an echo round trip every second fo
 
 (wss/tcp ran with the earlier 8 MB window build; their per-flow carriers don't use smux.) BackPack reverse on the same route at the same minutes: ~440 Mbit/s for 8 parallel downloads. A single new connection opens in ~0.1 s on the mux modes. The relay used ~0.5-0.7 of a core on Iran and ~0.3-0.4 on the foreign side at ~450 Mbit/s.
 
+
+## Memory and the adaptive pool (2026-12-06)
+
+xe107-de5's Iran side grew by ~210 KB per user flow (~8,000 flows). Causes and changes:
+
+- Relay buffers: two 32 KiB buffers per flow for its whole life. Now lent from a pool only while a chunk moves; an idle flow waits on its socket (`waitReadable`, Linux) or on a 2-byte frame header holding none.
+- Goroutines: four per flow end (two copies, an idle ticker, the caller). Now two (the idle check is a timer).
+- smux: every stream advertised the full 8 MB window from its first read, so a user reading slower than the route got up to 8 MB parked in memory. The vendored smux (`stream.go`, marked "tunnel-panel patch") now autotunes the window like TCP: 256 KB, doubled at each update while less than half the window waits unread. Frames are at most 32 KiB (`sendChunk`): a 32 KiB + 2 frame took a 64 KiB buffer.
+- A pooled flow no longer closes when an unrelated carrier resets.
+- Pool: `pool` is now the floor; the client keeps about 4 s worth of the flows that take pooled connections (rate rises at once, falls with a 60 s time constant), up to 1024; the server keeps up to 1280. Pooled and per-flow dials share 96 handshakes at once; the server's pre-auth limit per address is 128.
+
+Tests (Linux test binary on the hub): `TestMemoryPerFlow` (2,000 idle flows, both ends in one process, heap + stacks): released build 180-192 KB per flow, this build 22-45 KB. `TestSlowReaderKeepsSmallWindow`, `TestFastReaderGetsFullWindow`, `TestPoolSizeFollowsRate`, `TestPoolGrowsWithNewFlows` (490 flows in 3 s, all on pooled connections, stock grew to ~670), `TestPoolServerStockBound`.
+
+England test pair (Iran tun-xe106-xe105 server, XE105-XE106 client, tcpmux, 4 carriers, 8 MB, pool 32, beside the users' live path), 3,000 echo flows opened at 250/s for 60 s:
+
+| build | Iran RSS at 3,000 | foreign RSS | failed | echo p50 / p95 / max |
+|---|---|---|---|---|
+| released | 303-333 MB, still climbing | 314 MB | 0 | 460 / 1991 / 6890 ms |
+| this | 84 MB (103 MB with ~2,800 pooled connections) | 158 MB | 0 | 386 / 1248 / 3512 ms |
+
+The echo times are high for both because the 2-core foreign box was saturated (users' Xray + the live path + the load, 1 % idle). With the pool, ~2,800 of 3,000 flows had a connection of their own (released: ~600). One flow, no load: this build 309-314 down / 308-321 up, released 312-322 / 271-313, BackPack 304-309 / 300-327 Mbit/s. One flow on a carrier only (pool 0, window autotuned): 244-303 down / 280-301 up.

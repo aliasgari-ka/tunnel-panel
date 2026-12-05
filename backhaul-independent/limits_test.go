@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -322,4 +323,99 @@ func TestSlowReadersDontStallOthers(t *testing.T) {
 	if peers.current() == nil {
 		t.Fatal("the carrier dropped")
 	}
+}
+
+// TestMemoryPerFlow holds many idle flows open through the relay (both ends in this process)
+// and measures the Go memory they take: heap in use plus goroutine stacks, per flow. Idle
+// flows hold no relay buffer (they are lent only while data moves) and two goroutines per end.
+// xe107-de5 grew by ~210 KB per flow on the Iran end alone.
+func TestMemoryPerFlow(t *testing.T) {
+	if testing.Short() {
+		t.Skip("slow")
+	}
+	const n = 2000
+	for _, m := range []struct {
+		tr   string
+		pool int
+	}{{"tcpmux", 0}, {"tcpmux", 32}, {"wssmux", 0}} {
+		t.Run(fmt.Sprintf("%s-pool%d", m.tr, m.pool), func(t *testing.T) {
+			serverTLS, clientTLS := testTLS(t)
+			backbone, ingress, target := tcpListen(t), tcpListen(t), tcpListen(t)
+			go func() {
+				for {
+					c, err := target.Accept()
+					if err != nil {
+						return
+					}
+					go func() { // answer once, then wait (a small buffer: the target is not measured)
+						defer c.Close()
+						var b [1]byte
+						for {
+							if _, err := c.Read(b[:]); err != nil {
+								return
+							}
+							c.Write(b[:])
+						}
+					}()
+				}
+			}()
+			ctx, cancel := context.WithCancel(context.Background())
+			var workers sync.WaitGroup
+			t.Cleanup(func() { cancel(); ingress.Close(); workers.Wait() })
+			start := func(fn func()) { workers.Add(1); go func() { defer workers.Done(); fn() }() }
+			sc := config{Role: "server", Transport: m.tr, Address: backbone.Addr().String(), token: testSecret}
+			cc := config{Role: "client", Transport: m.tr, Address: sc.Address, token: testSecret, Pool: m.pool,
+				Routes: []route{{"stream", "tcp", target.Addr().String()}}}
+			peers := &peerSlot{}
+			slots := make(chan struct{}, maxFlows)
+			start(func() {
+				serveCarriers(ctx, backbone, sc, serverTLS, func(conn channel, authed func()) { peers.handle(ctx, sc, conn, authed) })
+			})
+			start(func() { serveTCP(ingress, route{ID: "stream", Network: "tcp"}, peers, slots, sc.idle()) })
+			start(func() { runClient(ctx, cc, clientTLS) })
+			waitCarriers(t, peers, defaultCarriers)
+			if m.pool > 0 {
+				waitPool(t, peers, m.pool)
+			}
+			before := settledMemory()
+			var conns []net.Conn
+			defer func() {
+				for _, c := range conns {
+					c.Close()
+				}
+			}()
+			for i := 0; i < n; i++ {
+				c, err := net.Dial("tcp", ingress.Addr().String())
+				if err != nil {
+					t.Fatal(err)
+				}
+				conns = append(conns, c)
+				// a byte each way first, so the flow has used (and given back) its buffers
+				payload := bytes.Repeat([]byte{byte(i)}, 1)
+				c.SetDeadline(time.Now().Add(10 * time.Second))
+				if _, err := c.Write(payload); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := io.ReadFull(c, payload); err != nil {
+					t.Fatalf("flow %d: %v", i, err)
+				}
+			}
+			time.Sleep(time.Second) // pooled connections refill
+			after := settledMemory()
+			per := (after - before) / n
+			t.Logf("%s pool %d: %d KB per idle flow (both ends, heap + stacks); %d on pooled connections", m.tr, m.pool, per>>10, peers.pool.taken.Load())
+			if runtime.GOOS == "linux" && per > 64<<10 {
+				t.Fatalf("%d KB per idle flow, want at most 64", per>>10)
+			}
+		})
+	}
+}
+
+func settledMemory() uint64 {
+	var s runtime.MemStats
+	for i := 0; i < 3; i++ {
+		runtime.GC()
+	}
+	runtime.ReadMemStats(&s)
+	return s.HeapInuse + s.StackInuse
 }

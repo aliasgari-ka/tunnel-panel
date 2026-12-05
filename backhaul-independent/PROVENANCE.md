@@ -26,3 +26,5 @@ The Go source here uses a versioned handshake with fresh client and server nonce
 The commercial license workflow, original wire contract, original TOML schema, AnyTLS, TUN, iptables integration and PROXY protocol handling were outside this implementation. There is no commercial-license validator, emulator, bypass, or binary patch. No original source recovery or proprietary-peer interchangeability is claimed.
 
 Vendored dependencies are [BurntSushi/toml v1.4.0](https://github.com/BurntSushi/toml/tree/v1.4.0) (MIT), [gorilla/websocket v1.5.3](https://github.com/gorilla/websocket/tree/v1.5.3) (BSD-2-Clause), and [xtaci/smux v1.5.35](https://github.com/xtaci/smux/tree/v1.5.35) (MIT). Each distribution's license is included under `vendor/`.
+
+The vendored smux `stream.go` carries one local change, marked "tunnel-panel patch": the receive window is autotuned (starts at 256 KB, doubles while the reader keeps up, up to MaxStreamBuffer) instead of advertising MaxStreamBuffer from the first read. Re-vendoring smux drops it; `TestSlowReaderKeepsSmallWindow` then fails.

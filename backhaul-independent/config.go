@@ -39,8 +39,8 @@ type config struct {
 	// StreamWindowKB: smux receive window per flow in KiB (0 = defaultWindow). One flow's speed
 	// is at most window / round trip.
 	StreamWindowKB int `toml:"stream_window_kb"`
-	// Pool: idle connections the client keeps open for new TCP flows, one flow each
-	// (0 = none, at most maxPool). See pool.go.
+	// Pool: idle connections the client keeps open for new TCP flows, one flow each, at least
+	// (0 = none, at most maxPool); it grows while flows come fast. See pool.go.
 	Pool int `toml:"pool"`
 	// Congestion: TCP congestion control of the carriers ("" = bbr, "system" = kernel default).
 	Congestion string  `toml:"congestion"`
@@ -62,10 +62,12 @@ const (
 	// maxPreAuth / maxPreAuthPerSource: carriers that have not authenticated yet, in all and
 	// from one address. Authenticated carriers no longer count.
 	maxPreAuth          = 1024
-	maxPreAuthPerSource = 64
-	// clientDialing: the client's per-flow carriers in their handshake at once (below
-	// maxPreAuthPerSource, so a burst of new flows queues instead of being refused)
-	clientDialing = 48
+	maxPreAuthPerSource = 128
+	// clientDialing: the client's pooled and per-flow connections in their handshake at once
+	// (with maxCarriers below maxPreAuthPerSource, so a burst of new flows queues instead of
+	// being refused). It bounds how fast the pool refills: ~96 / 0.5 s = ~190 flows a second
+	// on a 120 ms route, on top of the stock.
+	clientDialing = 96
 	// carriers: several mux carriers (see config.Carriers)
 	defaultCarriers = 4
 	maxCarriers     = 16

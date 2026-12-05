@@ -66,6 +66,7 @@ type stream struct {
 	numRead    uint32 // count num of bytes read
 	numWritten uint32 // count num of bytes written
 	incr       uint32 // bytes sent since last window update
+	window     uint32 // tunnel-panel patch: receive window advertised now (autotuned, see growWindow)
 
 	// UPD command
 	peerConsumed uint32        // num of bytes the peer has consumed
@@ -84,6 +85,10 @@ func newStream(id uint32, frameSize int, sess *Session) *stream {
 	s.die = make(chan struct{})
 	s.chFinEvent = make(chan struct{})
 	s.peerWindow = initialPeerWindow // set to initial window size
+	s.window = initialPeerWindow
+	if max := uint32(sess.config.MaxStreamBuffer); max < s.window {
+		s.window = max
+	}
 
 	return s
 }
@@ -177,9 +182,10 @@ func (s *stream) tryReadv2(b []byte) (n int, err error) {
 	s.incr += uint32(n)
 
 	// for initial reading, send window update
-	if s.incr >= uint32(s.sess.config.MaxStreamBuffer/2) || s.numRead == uint32(n) {
+	if s.incr >= s.window/2 || s.numRead == uint32(n) {
 		notifyConsumed = s.numRead
 		s.incr = 0 // reset couting for next window update
+		s.growWindow()
 	}
 	s.bufferLock.Unlock()
 
@@ -259,9 +265,10 @@ func (s *stream) writeTov2(w io.Writer) (n int64, err error) {
 		}
 		s.numRead += bufLen
 		s.incr += bufLen
-		if s.incr >= uint32(s.sess.config.MaxStreamBuffer/2) || s.numRead == bufLen {
+		if s.incr >= s.window/2 || s.numRead == bufLen {
 			notifyConsumed = s.numRead
 			s.incr = 0
+			s.growWindow()
 		}
 		s.bufferLock.Unlock()
 
@@ -289,6 +296,30 @@ func (s *stream) writeTov2(w io.Writer) (n int64, err error) {
 	}
 }
 
+// growWindow (tunnel-panel patch; bufferLock held) autotunes the advertised receive window
+// like TCP's receive autotuning: it starts at initialPeerWindow and doubles, up to
+// MaxStreamBuffer, at each window update while the reader keeps up (less than half the window
+// waits unread). A reader slower than the sender (a user on a slow link) leaves data waiting
+// and its window stops growing, so it no longer gets MaxStreamBuffer (8 MB) of the sender's
+// data parked in memory. Upstream advertised MaxStreamBuffer from the first update: a busy
+// relay (~8,000 flows) grew by ~210 KB per flow.
+func (s *stream) growWindow() {
+	max := uint32(s.sess.config.MaxStreamBuffer)
+	if s.window >= max {
+		return
+	}
+	var waiting int
+	for _, b := range s.buffers {
+		waiting += len(*b)
+	}
+	if uint32(waiting) < s.window/2 {
+		s.window *= 2
+		if s.window > max {
+			s.window = max
+		}
+	}
+}
+
 // sendWindowUpdate sends a window update frame to the peer.
 func (s *stream) sendWindowUpdate(consumed uint32) error {
 	var timer *time.Timer
@@ -302,7 +333,10 @@ func (s *stream) sendWindowUpdate(consumed uint32) error {
 	frame := newFrame(byte(s.sess.config.Version), cmdUPD, s.id)
 	var hdr updHeader
 	binary.LittleEndian.PutUint32(hdr[:], consumed)
-	binary.LittleEndian.PutUint32(hdr[4:], uint32(s.sess.config.MaxStreamBuffer))
+	s.bufferLock.Lock()
+	window := s.window
+	s.bufferLock.Unlock()
+	binary.LittleEndian.PutUint32(hdr[4:], window)
 	frame.data = hdr[:]
 	_, err := s.sess.writeFrameInternal(frame, deadline, CLSCTRL)
 	return err

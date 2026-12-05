@@ -343,6 +343,10 @@ func runClient(ctx context.Context, c config, tlsConfig *tls.Config) error {
 	for _, r := range c.Routes {
 		routes[r.ID] = r
 	}
+	// at most clientDialing pooled and per-flow connections in their handshake at once: the
+	// server lets one address hold maxPreAuthPerSource unauthenticated connections (carriers,
+	// at most maxCarriers, come on top)
+	dialing := make(chan struct{}, clientDialing)
 	if c.Pool > 0 {
 		workers := make(chan struct{}, maxFlows)
 		var flows sync.WaitGroup
@@ -356,7 +360,7 @@ func runClient(ctx context.Context, c config, tlsConfig *tls.Config) error {
 			default:
 				return false
 			}
-		})
+		}, dialing)
 	}
 	// one loop per carrier slot: each keeps its carrier up on its own, so a reset carrier is
 	// redialed while the others carry on
@@ -366,7 +370,7 @@ func runClient(ctx context.Context, c config, tlsConfig *tls.Config) error {
 		go func(slot byte) {
 			defer wg.Done()
 			for ctx.Err() == nil {
-				if err := clientSession(ctx, c, tlsConfig, routes, slot); err != nil && ctx.Err() == nil {
+				if err := clientSession(ctx, c, tlsConfig, routes, slot, dialing); err != nil && ctx.Err() == nil {
 					log.Printf("carrier %d: %v", slot, err)
 				}
 				select {
@@ -380,7 +384,7 @@ func runClient(ctx context.Context, c config, tlsConfig *tls.Config) error {
 	return nil
 }
 
-func clientSession(ctx context.Context, c config, tlsConfig *tls.Config, routes map[string]route, slot byte) error {
+func clientSession(ctx context.Context, c config, tlsConfig *tls.Config, routes map[string]route, slot byte, dialing chan struct{}) error {
 	conn, err := dialCarrier(ctx, c, tlsConfig)
 	if err != nil {
 		return err
@@ -406,9 +410,6 @@ func clientSession(ctx context.Context, c config, tlsConfig *tls.Config, routes 
 		}
 	}
 	if !c.mux() {
-		// at most clientDialing data carriers in their handshake at once: the server lets
-		// one address hold maxPreAuthPerSource unauthenticated carriers
-		dialing := make(chan struct{}, clientDialing)
 		return clientControl(conn, func(id ticket, r route) {
 			launch(func() {
 				select {

@@ -77,17 +77,17 @@ func serveTCP(listener net.Listener, r route, peers *peerSlot, slots chan struct
 		go func() {
 			defer func() { <-slots }()
 			defer conn.Close()
-			var data channel
-			err := errNoPooled
 			if pc := peers.pool.take(); pc != nil {
 				// a connection of its own, opened before the flow came (pool.go)
-				if data, err = openPooled(pc, r); err == nil {
+				if data, err := openPooled(pc, r); err == nil {
 					peers.pool.taken.Add(1)
+					// it does not depend on any carrier: one carrier's reset must not cut it
+					defer data.Close()
+					relayTCP(conn.(*net.TCPConn), data, idle)
+					return
 				}
 			}
-			if err != nil {
-				data, err = p.open(r)
-			}
+			data, err := p.open(r)
 			if err != nil && p.mux != nil {
 				// that carrier just went down: the flow takes another one instead of failing
 				if q := peers.pick(p); q != nil {
