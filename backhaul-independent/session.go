@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"log"
+	mrand "math/rand/v2"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/xtaci/smux"
@@ -24,6 +26,7 @@ type peer struct {
 	pending map[ticket]chan channel
 	cancel  context.CancelFunc
 	ready   bool // guarded by peerSlot.mu
+	rtt     rttStats
 }
 
 func (p *peer) send(data []byte) error {
@@ -39,14 +42,18 @@ func (p *peer) send(data []byte) error {
 	return nil
 }
 
-func (p *peer) monitor() error {
-	timer := time.NewTicker(heartbeat)
-	defer timer.Stop()
+// monitor pings the client every pingEvery and ends when a pong takes longer than pongWait
+// (the carrier is then closed and the client dials that slot again). Each pong's round trip
+// feeds the carrier's latency and jitter (rtt), which new flows use to avoid a slow carrier.
+func (p *peer) monitor(slot byte) error {
+	report := time.NewTicker(carrierReport)
+	defer report.Stop()
 	for {
+		sent := time.Now()
 		if err := p.send([]byte{cmdPing}); err != nil {
 			return err
 		}
-		if err := p.control.SetReadDeadline(time.Now().Add(setupTimeout)); err != nil {
+		if err := p.control.SetReadDeadline(sent.Add(pongWait)); err != nil {
 			return err
 		}
 		b, err := readByte(p.control)
@@ -56,12 +63,48 @@ func (p *peer) monitor() error {
 		if b != cmdPong {
 			return errors.New("expected control pong")
 		}
+		p.rtt.add(time.Since(sent))
 		select {
-		case <-timer.C:
+		case <-report.C:
+			streams := 0
+			if p.mux != nil {
+				streams = p.mux.NumStreams()
+			}
+			srtt, jitter := p.rtt.get()
+			log.Printf("carrier %d: rtt %v jitter %v streams %d", slot, srtt.Round(time.Millisecond), jitter.Round(time.Millisecond), streams)
+		default:
+		}
+		select {
+		case <-time.After(time.Until(sent.Add(pingEvery))):
 		case <-p.ctx.Done():
 			return p.ctx.Err()
 		}
 	}
+}
+
+// rttStats is a carrier's smoothed round trip and jitter (RFC 6298 / RFC 3550 style), from the
+// heartbeat: zero until the first pong.
+type rttStats struct {
+	srtt, jitter atomic.Int64 // nanoseconds
+}
+
+func (r *rttStats) add(d time.Duration) {
+	old := r.srtt.Load()
+	if old == 0 {
+		r.srtt.Store(int64(d))
+		r.jitter.Store(int64(d) / 2)
+		return
+	}
+	diff := int64(d) - old
+	if diff < 0 {
+		diff = -diff
+	}
+	r.jitter.Store(r.jitter.Load() + (diff-r.jitter.Load())/4)
+	r.srtt.Store(old + (int64(d)-old)/8)
+}
+
+func (r *rttStats) get() (srtt, jitter time.Duration) {
+	return time.Duration(r.srtt.Load()), time.Duration(r.jitter.Load())
 }
 
 func (p *peer) join(ctx context.Context, id ticket, conn channel) bool {
@@ -197,17 +240,37 @@ func (s *peerSlot) pick(skip *peer) *peer {
 			ready = append(ready, p)
 		}
 	}
+	return pickCarrier(ready, &s.next)
+}
+
+// pickCarrier: of the ready carriers, those whose heartbeat round trip is not far above the
+// best one's (slowCarrier), and of those the one with the fewest streams (ties: round robin).
+// A carrier whose round trip grew (its queue is long, or its path is shaped) takes no new
+// flows until it recovers; a carrier with no measurement yet counts as fast.
+func pickCarrier(ready []*peer, next *int) *peer {
 	if len(ready) == 0 {
 		return nil
 	}
-	s.next++
-	best := ready[s.next%len(ready)]
+	var best time.Duration
 	for _, p := range ready {
-		if p.mux != nil && best.mux != nil && p.mux.NumStreams() < best.mux.NumStreams() {
-			best = p
+		if r, _ := p.rtt.get(); r > 0 && (best == 0 || r < best) {
+			best = r
 		}
 	}
-	return best
+	fast := ready[:0:0]
+	for _, p := range ready {
+		if r, _ := p.rtt.get(); best == 0 || r <= 2*best+slowCarrier {
+			fast = append(fast, p)
+		}
+	}
+	*next++
+	choice := fast[*next%len(fast)]
+	for _, p := range fast {
+		if p.mux != nil && choice.mux != nil && p.mux.NumStreams() < choice.mux.NumStreams() {
+			choice = p
+		}
+	}
+	return choice
 }
 
 // ready counts the carriers ready for flows.
@@ -316,7 +379,7 @@ func (s *peerSlot) handle(ctx context.Context, c config, conn channel, authentic
 	}
 	p.ready = true
 	s.mu.Unlock()
-	if err := p.monitor(); err != nil && ctx.Err() == nil {
+	if err := p.monitor(slot); err != nil && ctx.Err() == nil {
 		log.Printf("carrier %d disconnected: %v", slot, err)
 	}
 }
@@ -370,13 +433,15 @@ func runClient(ctx context.Context, c config, tlsConfig *tls.Config) error {
 		wg.Add(1)
 		go func(slot byte) {
 			defer wg.Done()
+			var wait backoff
 			for ctx.Err() == nil {
+				start := time.Now()
 				if err := clientSession(ctx, c, tlsConfig, routes, slot, dialing); err != nil && ctx.Err() == nil {
 					log.Printf("carrier %d: %v", slot, err)
 				}
 				select {
 				case <-ctx.Done():
-				case <-time.After(time.Second):
+				case <-time.After(wait.next(time.Since(start))):
 				}
 			}
 		}(byte(slot))
@@ -476,8 +541,9 @@ func clientSession(ctx context.Context, c config, tlsConfig *tls.Config, routes 
 }
 
 func clientControl(control channel, open func(ticket, route), routes map[string]route) error {
+	var pings pingWatch
 	for {
-		if err := control.SetReadDeadline(time.Now().Add(heartbeat + setupTimeout)); err != nil {
+		if err := control.SetReadDeadline(time.Now().Add(pings.wait())); err != nil {
 			return err
 		}
 		cmd, err := readByte(control)
@@ -486,6 +552,7 @@ func clientControl(control channel, open func(ticket, route), routes map[string]
 		}
 		switch cmd {
 		case cmdPing:
+			pings.seen(time.Now())
 			if err := control.SetWriteDeadline(time.Now().Add(setupTimeout)); err != nil {
 				return err
 			}
@@ -509,6 +576,44 @@ func clientControl(control channel, open func(ticket, route), routes map[string]
 			return errors.New("unknown control command")
 		}
 	}
+}
+
+// pingWatch: how long the client waits for the server's next ping before it gives the carrier
+// up. It learns the server's rhythm from the gap between pings: twice the gap plus a margin,
+// at least clientPingWait (a newer server pings every pingEvery: a dead carrier is found in
+// ~8 s), at most the old heartbeat + setupTimeout (an older server pings every 10 s).
+type pingWatch struct {
+	last time.Time
+	gap  time.Duration
+}
+
+func (w *pingWatch) seen(now time.Time) {
+	if !w.last.IsZero() {
+		w.gap = now.Sub(w.last)
+	}
+	w.last = now
+}
+
+func (w *pingWatch) wait() time.Duration {
+	if w.gap == 0 {
+		return heartbeat + setupTimeout
+	}
+	return min(heartbeat+setupTimeout, max(clientPingWait, 2*w.gap+2*time.Second))
+}
+
+// backoff spaces a carrier slot's redials: reconnectMin after a carrier that ran fine for
+// reconnectHealthy, doubling up to reconnectMax while dials keep failing, each wait spread by
+// ±50 % so the slots (and the pool) do not hit a recovering route at the same instant.
+type backoff struct{ cur time.Duration }
+
+// next is the wait before the next dial, given how long the last session lasted.
+func (b *backoff) next(lasted time.Duration) time.Duration {
+	if b.cur == 0 || lasted >= reconnectHealthy {
+		b.cur = reconnectMin
+	} else {
+		b.cur = min(2*b.cur, reconnectMax)
+	}
+	return b.cur/2 + mrand.N(b.cur)
 }
 
 func serveTarget(ctx context.Context, data channel, r route, idle time.Duration) {

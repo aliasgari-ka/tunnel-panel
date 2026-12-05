@@ -17,6 +17,17 @@ import (
 
 const tunnelPath = "/relay/v1"
 
+// tunedListener sets the tunnel socket options on each accepted carrier or pooled connection.
+type tunedListener struct{ net.Listener }
+
+func (l tunedListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err == nil {
+		tuneConn(c)
+	}
+	return c, err
+}
+
 type channel interface {
 	io.ReadWriteCloser
 	SetDeadline(time.Time) error
@@ -108,7 +119,8 @@ func webUpgrader() *websocket.Upgrader {
 }
 
 func dialCarrier(ctx context.Context, c config, security *tls.Config) (channel, error) {
-	d := &net.Dialer{Timeout: setupTimeout, Control: carrierControl(c)}
+	// KeepAlive -1: Go leaves keepalive alone, carrierControl sets the tunnel's own (Linux)
+	d := &net.Dialer{Timeout: setupTimeout, KeepAlive: -1, Control: carrierControl(c)}
 	if !c.web() {
 		if security == nil {
 			return d.DialContext(ctx, "tcp", c.Address)
@@ -172,6 +184,7 @@ func (p *preAuth) take(remote string) (release func(), ok bool) {
 // bounded here; authenticated flows are bounded by maxFlows where they are opened.
 func serveCarriers(ctx context.Context, listener net.Listener, c config, security *tls.Config, handle func(channel, func())) error {
 	defer listener.Close()
+	listener = tunedListener{listener}
 	if security != nil {
 		listener = tls.NewListener(listener, security)
 	}

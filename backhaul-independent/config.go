@@ -53,9 +53,26 @@ const (
 	// authTimeout bounds TLS + the HMAC handshake of an incoming carrier: a scanner holds a
 	// pre-auth slot this long at most.
 	authTimeout = 5 * time.Second
-	heartbeat   = 10 * time.Second
-	udpIdle     = 60 * time.Second
-	defaultIdle = 10 * time.Minute
+	// heartbeat: an older server's ping interval (the client's wait for a ping is at most
+	// heartbeat + setupTimeout, see pingWatch).
+	heartbeat = 10 * time.Second
+	// pingEvery / pongWait: the server pings each carrier every pingEvery and gives it up when
+	// a pong takes longer than pongWait (it was 10 s and 10 s: a dead carrier took up to 20 s
+	// to find). clientPingWait: the least the client waits for the next ping.
+	pingEvery      = 2 * time.Second
+	pongWait       = 6 * time.Second
+	clientPingWait = 8 * time.Second
+	// carrierReport: how often the server logs each carrier's round trip, jitter and streams.
+	carrierReport = 10 * time.Minute
+	// slowCarrier: a carrier whose round trip is more than twice the best carrier's plus this
+	// takes no new flows (pickCarrier).
+	slowCarrier = 50 * time.Millisecond
+	// reconnect: see backoff
+	reconnectMin     = 200 * time.Millisecond
+	reconnectMax     = 8 * time.Second
+	reconnectHealthy = 30 * time.Second
+	udpIdle          = 60 * time.Second
+	defaultIdle      = 10 * time.Minute
 	// maxFlows: concurrent forwarded flows (a tunnel carries every user's connections — the
 	// England route held ~450 at night; 128 cut users off).
 	maxFlows = 16384
@@ -235,6 +252,9 @@ func (c config) tlsConfig() (*tls.Config, error) {
 		}
 		t.Certificates = []tls.Certificate{pair}
 	} else {
+		// resumed sessions (TLS 1.3 tickets) skip the certificate's signature and check on
+		// each of the many pooled connections the client keeps opening
+		t.ClientSessionCache = tls.NewLRUClientSessionCache(64)
 		t.ServerName = c.ServerName
 		if t.ServerName == "" {
 			t.ServerName, _, _ = net.SplitHostPort(c.Address)
