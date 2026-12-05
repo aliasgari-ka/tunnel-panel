@@ -163,6 +163,32 @@ const (
 	frpHeartbeatTimeout  = 90
 )
 
+// frpMux is the config line that turns frp's shared connection off ("" while it is on, frp's
+// default). With it on, every user connection of a path is a stream of one TCP connection
+// between the two servers: seen live on Xe107 (2026-12-05, 7000 connections, 150 Mbit/s) that
+// one connection froze for about 30 s a dozen times a day and every user stopped with it,
+// while neither end logged an error or reconnected. Off, each user connection takes its own
+// connection from a pool the foreign side keeps ready.
+func frpMux(opt string) string {
+	if opt == "false" {
+		return "transport.tcpMux = false\n"
+	}
+	return ""
+}
+
+// frpPool is the number of connections frpc keeps ready: the option when it is a number from
+// 1 to 2000, else 32 with the shared connection (streams cost nothing to open) and 256
+// without it (each one is a TCP and TLS handshake over the Iran route).
+func frpPool(mux, opt string) int {
+	if n, err := strconv.Atoi(strings.TrimSpace(opt)); err == nil && n >= 1 && n <= 2000 {
+		return n
+	}
+	if mux == "false" {
+		return 256
+	}
+	return 32
+}
+
 var methodFRP = &Method{
 	ID:       "frp",
 	Title:    "FRP (reverse)",
@@ -174,10 +200,16 @@ var methodFRP = &Method{
 		{Key: "bind_port", Label: "Bind port", Type: "number", Default: "", Help: "blank = auto, unique per tunnel"},
 		{Key: "tls", Label: "TLS", Type: "bool", Default: "true"},
 		{Key: "udp", Label: "Forward UDP too", Type: "bool", Default: "false", Help: "adds a udp proxy per port (Hysteria, WireGuard, QUIC)"},
+		{Key: "mux", Label: "One shared connection (mux)", Type: "bool", Default: "true", Advanced: true,
+			Help: "on: every user rides one connection between the two servers — when it stalls, all of them stop. off: one connection per user connection, taken from a ready pool"},
+		{Key: "pool", Label: "Ready connections", Type: "number", Default: "", Advanced: true,
+			Help: "blank = 32 with the shared connection, 256 without it (1-2000)"},
 	},
 	Build: func(c *buildCtx) (ir, kh SidePlan, err error) {
 		d := c.D
 		proto := c.Opt("protocol")
+		// frpMux off: frp's tcpMux, the same on both ends (they don't connect otherwise)
+		mux, pool := frpMux(c.Opt("mux")), frpPool(c.Opt("mux"), c.Opt("pool"))
 		bp := portOr(c.Opt("bind_port"), c.D.BasePort)
 		tok := c.T.secret("frp-token")
 		extra := ""
@@ -189,11 +221,11 @@ var methodFRP = &Method{
 		}
 		irToml := fmt.Sprintf(`bindAddr = "%s"
 bindPort = %s
-%stransport.heartbeatTimeout = %d
+%s%stransport.heartbeatTimeout = %d
 transport.maxPoolCount = 65535
 auth.method = "token"
 auth.token = "%s"
-`, ipAny(c.T.Family), bp, extra, frpHeartbeatTimeout, tok)
+`, ipAny(c.T.Family), bp, extra, mux, frpHeartbeatTimeout, tok)
 
 		var proxies string
 		pairs, perr := expandPortPairs(c.T.Ports, 512)
@@ -216,11 +248,11 @@ auth.method = "token"
 auth.token = "%s"
 transport.protocol = "%s"
 transport.tls.enable = %s
-transport.poolCount = 32
+%stransport.poolCount = %d
 transport.dialServerKeepalive = 120
 transport.heartbeatInterval = %d
 transport.heartbeatTimeout = %d
-%s`, d.IRPub, bp, tok, proto, c.Opt("tls"), frpHeartbeatInterval, frpHeartbeatTimeout, proxies)
+%s`, d.IRPub, bp, tok, proto, c.Opt("tls"), mux, pool, frpHeartbeatInterval, frpHeartbeatTimeout, proxies)
 
 		dir := tunnelDir(c.T)
 		irCfg, khCfg := dir+"/frps.toml", dir+"/frpc.toml"
