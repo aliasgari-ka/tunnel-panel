@@ -45,6 +45,7 @@ func runServer(ctx context.Context, c config, tlsConfig *tls.Config) error {
 	for _, serve := range forward {
 		go serve()
 	}
+	go peers.pool.keepFresh(ctx)
 	log.Printf("listening for relay client on %s (%s)", listener.Addr(), c.Transport)
 	err = serveCarriers(ctx, listener, c, tlsConfig, func(conn channel, authed func()) { peers.handle(ctx, c, conn, authed) })
 	if ctx.Err() != nil {
@@ -76,7 +77,17 @@ func serveTCP(listener net.Listener, r route, peers *peerSlot, slots chan struct
 		go func() {
 			defer func() { <-slots }()
 			defer conn.Close()
-			data, err := p.open(r)
+			var data channel
+			err := errNoPooled
+			if pc := peers.pool.take(); pc != nil {
+				// a connection of its own, opened before the flow came (pool.go)
+				if data, err = openPooled(pc, r); err == nil {
+					peers.pool.taken.Add(1)
+				}
+			}
+			if err != nil {
+				data, err = p.open(r)
+			}
 			if err != nil && p.mux != nil {
 				// that carrier just went down: the flow takes another one instead of failing
 				if q := peers.pick(p); q != nil {

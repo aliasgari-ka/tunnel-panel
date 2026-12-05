@@ -179,6 +179,7 @@ type peerSlot struct {
 	mu    sync.Mutex
 	peers map[byte]*peer
 	next  int
+	pool  connPool // the client's idle pooled connections (pool.go)
 }
 
 // current picks a ready carrier for a new flow: the one with the fewest open streams (ties:
@@ -253,6 +254,10 @@ func (s *peerSlot) handle(ctx context.Context, c config, conn channel, authentic
 	}
 	if role == roleData {
 		keep = s.joinData(ctx, id, conn)
+		return
+	}
+	if role == rolePool {
+		keep = s.pool.put(conn)
 		return
 	}
 	// the carrier slot: id[0] of the control hello (an older client sends 0). Per-flow
@@ -337,6 +342,21 @@ func runClient(ctx context.Context, c config, tlsConfig *tls.Config) error {
 	routes := make(map[string]route, len(c.Routes))
 	for _, r := range c.Routes {
 		routes[r.ID] = r
+	}
+	if c.Pool > 0 {
+		workers := make(chan struct{}, maxFlows)
+		var flows sync.WaitGroup
+		defer flows.Wait()
+		go runPool(ctx, c, tlsConfig, routes, func(work func()) bool {
+			select {
+			case workers <- struct{}{}:
+				flows.Add(1)
+				go func() { defer flows.Done(); defer func() { <-workers }(); work() }()
+				return true
+			default:
+				return false
+			}
+		})
 	}
 	// one loop per carrier slot: each keeps its carrier up on its own, so a reset carrier is
 	// redialed while the others carry on
