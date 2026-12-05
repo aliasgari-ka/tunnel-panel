@@ -94,7 +94,7 @@ func authenticateServer(conn channel, c config) (byte, ticket, error) {
 	copy(id[:], hello[len(versionMagic)+1:])
 	if string(hello[:len(versionMagic)]) != versionMagic ||
 		(role != roleControl && role != roleData) ||
-		(role == roleControl && id != (ticket{})) || (role == roleData && c.mux()) {
+		(role == roleControl && !controlID(id, c)) || (role == roleData && c.mux()) {
 		return 0, id, errAuthentication
 	}
 	var serverNonce [sha256.Size]byte
@@ -116,6 +116,15 @@ func authenticateServer(conn channel, c config) (byte, ticket, error) {
 		return 0, id, err
 	}
 	return role, id, conn.SetDeadline(time.Time{})
+}
+
+// controlID: a control hello's id is zero but for its first byte, the mux carrier slot
+// (below maxCarriers; an older client sends 0, an older server took only zero and so keeps
+// slot 0 of a newer client).
+func controlID(id ticket, c config) bool {
+	slot := id[0]
+	id[0] = 0
+	return id == (ticket{}) && (slot == 0 || (c.mux() && int(slot) < maxCarriers))
 }
 
 func readByte(r io.Reader) (byte, error) {

@@ -31,6 +31,10 @@ func init() {
 			// handshake; on England it ran at BackPack speed while tcpmux (raw TLS) was shaped
 			{Key: "transport", Label: "Transport", Type: "select", Default: "wssmux", Options: []string{"wssmux", "wss", "tcpmux", "tcp"},
 				Help: "wssmux: one encrypted WebSocket carries every connection (no handshake per connection). wss / tcp: a new carrier per connection (~3 round trips more to open one). tcpmux: one raw TLS connection — shaped on some routes."},
+			{Key: "carriers", Label: "Carriers", Type: "number", Default: "4",
+				Help: "mux transports: this many encrypted connections share the users' connections (1-16). One that resets takes only its share of the connections with it, and the tunnel is not capped by one connection's window."},
+			{Key: "stream_window", Label: "Window per connection (KB)", Type: "number", Default: "8192",
+				Help: "mux transports: how much one connection may have in flight (64-65536). One connection's speed is at most window / round trip: 8192 KB is ~300 Mbit/s on a 105 ms route (England), 2048 KB was ~80."},
 			{Key: "tunnel_port", Label: "Tunnel port", Type: "number", Help: "blank = auto, unique per tunnel"},
 			{Key: "idle_timeout", Label: "Idle timeout (s)", Type: "number", Default: "600", Help: "a connection that passes nothing either way this long is closed"},
 			{Key: "accept_udp", Label: "Forward UDP too", Type: "bool", Default: "false"},
@@ -57,6 +61,14 @@ func independentPlans(c *buildCtx) (ir, kh SidePlan, err error) {
 			return ir, kh, fmt.Errorf("independent relay idle timeout must be 30-86400 seconds")
 		}
 		idle = n
+	}
+	carriers, err := independentNumber(c.Opt("carriers"), 4, 1, 16, "carriers")
+	if err != nil {
+		return ir, kh, err
+	}
+	window, err := independentNumber(c.Opt("stream_window"), 8192, 64, 65536, "window per connection (KB)")
+	if err != nil {
+		return ir, kh, err
 	}
 	port := portOr(c.Opt("tunnel_port"), c.D.BasePort)
 	control, err := strconv.Atoi(port)
@@ -103,7 +115,8 @@ func independentPlans(c *buildCtx) (ir, kh SidePlan, err error) {
 	dir := tunnelDir(c.T)
 	configPath, envPath := dir+"/independent.toml", dir+"/independent.env"
 	token := []byte("BACKHAUL_RELAY_TOKEN=" + c.T.secret("independent-token") + "\n")
-	common := fmt.Sprintf("transport = %q\ntoken_env = \"BACKHAUL_RELAY_TOKEN\"\nidle_timeout = %d\n", transport, idle)
+	common := fmt.Sprintf("transport = %q\ntoken_env = \"BACKHAUL_RELAY_TOKEN\"\nidle_timeout = %d\ncarriers = %d\nstream_window_kb = %d\n",
+		transport, idle, carriers, window)
 	server := fmt.Sprintf("role = \"server\"\naddress = %q\n", net.JoinHostPort(bind, port)) + common +
 		"certificate = \"independent.crt\"\nprivate_key = \"independent.key\"\n" + serverRoutes.String()
 	client := fmt.Sprintf("role = \"client\"\naddress = %q\n", net.JoinHostPort(c.D.IRPub, port)) + common +
@@ -123,6 +136,19 @@ func independentPlans(c *buildCtx) (ir, kh SidePlan, err error) {
 	ir, kh = plan("Iran", server), plan("foreign", client)
 	ir.Files[dir+"/independent.key"] = FileSpec{Content: key, Mode: 0o600}
 	return ir, kh, nil
+}
+
+// independentNumber reads a whole-number option in lo-hi (blank = def).
+func independentNumber(v string, def, lo, hi int, what string) (int, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < lo || n > hi {
+		return 0, fmt.Errorf("independent relay %s must be %d-%d", what, lo, hi)
+	}
+	return n, nil
 }
 
 func independentCertificate(seed string, address net.IP) (certPEM, keyPEM []byte, err error) {

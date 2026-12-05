@@ -146,3 +146,35 @@ func TestIndependentRelayAsHotStandbyPath(t *testing.T) {
 		t.Errorf("client config does not reach the probe target:\n%s", cli)
 	}
 }
+
+// Carriers and the per-connection window reach both sides' configs, with sane bounds.
+func TestIndependentRelayCarriersWindow(t *testing.T) {
+	m := methodByID[independentRelayID]
+	build := func(opts map[string]string) (string, string, error) {
+		tun := &Tunnel{ID: "relay-carriers", Family: "v4", Index: 12, Ports: "8080",
+			Options: map[string]map[string]string{independentRelayID: opts}}
+		ir, kh, err := buildPlans(m, tun, &Server{IPv4: "192.0.2.10"}, &Server{IPv4: "192.0.2.11"}, Settings{})
+		if err != nil {
+			return "", "", err
+		}
+		dir := tunnelDir(tun)
+		return string(ir.Files[dir+"/independent.toml"].Content), string(kh.Files[dir+"/independent.toml"].Content), nil
+	}
+	srv, cli, err := build(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, conf := range []string{srv, cli} {
+		if !strings.Contains(conf, "carriers = 4\n") || !strings.Contains(conf, "stream_window_kb = 8192\n") {
+			t.Errorf("defaults missing:\n%s", conf)
+		}
+	}
+	if _, cli, _ = build(map[string]string{"carriers": "8", "stream_window": "16384"}); !strings.Contains(cli, "carriers = 8\n") || !strings.Contains(cli, "stream_window_kb = 16384\n") {
+		t.Errorf("options not written:\n%s", cli)
+	}
+	for _, bad := range []map[string]string{{"carriers": "0"}, {"carriers": "17"}, {"stream_window": "32"}, {"stream_window": "x"}} {
+		if _, _, err := build(bad); err == nil {
+			t.Errorf("%v accepted", bad)
+		}
+	}
+}

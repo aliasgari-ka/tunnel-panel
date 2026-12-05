@@ -16,6 +16,14 @@ import (
 // ingress for a route to an echo target that answers as data arrives (no FIN wait).
 func relayPair(t *testing.T, transport string, secure bool, idle int) string {
 	t.Helper()
+	addr, _ := relayPairN(t, transport, secure, idle, 0)
+	return addr
+}
+
+// relayPairN is relayPair with carriers mux carriers (0 = default); it also returns the
+// server's carriers.
+func relayPairN(t *testing.T, transport string, secure bool, idle, carriers int) (string, *peerSlot) {
+	t.Helper()
 	serverTLS, clientTLS := testTLS(t)
 	backbone, ingress, target := tcpListen(t), tcpListen(t), tcpListen(t)
 	go func() {
@@ -33,7 +41,7 @@ func relayPair(t *testing.T, transport string, secure bool, idle int) string {
 	start := func(fn func()) { workers.Add(1); go func() { defer workers.Done(); fn() }() }
 	sc := config{Role: "server", Transport: transport, Address: backbone.Addr().String(), token: testSecret, IdleTimeout: idle}
 	cc := config{Role: "client", Transport: transport, Address: sc.Address, token: testSecret, IdleTimeout: idle,
-		Routes: []route{{"stream", "tcp", target.Addr().String()}}}
+		Carriers: carriers, Routes: []route{{"stream", "tcp", target.Addr().String()}}}
 	var sTLS, cTLS *tls.Config
 	if secure {
 		sTLS, cTLS = serverTLS, clientTLS
@@ -52,7 +60,7 @@ func relayPair(t *testing.T, transport string, secure bool, idle int) string {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	return ingress.Addr().String()
+	return ingress.Addr().String(), peers
 }
 
 // TestManyFlows: far more than the old 128-flow cap stay open at the same time.

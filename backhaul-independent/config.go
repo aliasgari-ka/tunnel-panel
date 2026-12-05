@@ -32,9 +32,15 @@ type config struct {
 	ServerName     string `toml:"server_name"`
 	// IdleTimeout: seconds a TCP flow may pass no bytes either way before it is closed
 	// (0 = defaultIdle). Users' apps keep idle connections; without a limit they pile up.
-	IdleTimeout int     `toml:"idle_timeout"`
-	Routes      []route `toml:"route"`
-	token       string
+	IdleTimeout int `toml:"idle_timeout"`
+	// Carriers: mux carriers the client keeps open (tcpmux/wsmux/wssmux; 0 = defaultCarriers).
+	// Flows go to the carrier with the fewest streams. The server takes up to maxCarriers.
+	Carriers int `toml:"carriers"`
+	// StreamWindowKB: smux receive window per flow in KiB (0 = defaultWindow). One flow's speed
+	// is at most window / round trip.
+	StreamWindowKB int     `toml:"stream_window_kb"`
+	Routes         []route `toml:"route"`
+	token          string
 }
 
 const (
@@ -55,7 +61,28 @@ const (
 	// clientDialing: the client's per-flow carriers in their handshake at once (below
 	// maxPreAuthPerSource, so a burst of new flows queues instead of being refused)
 	clientDialing = 48
+	// carriers: several mux carriers (see config.Carriers)
+	defaultCarriers = 4
+	maxCarriers     = 16
+	defaultWindowKB = 8192
 )
+
+func (c config) carriers() int {
+	if !c.mux() {
+		return 1
+	}
+	if c.Carriers > 0 {
+		return c.Carriers
+	}
+	return defaultCarriers
+}
+
+func (c config) streamWindow() int {
+	if c.StreamWindowKB > 0 {
+		return c.StreamWindowKB << 10
+	}
+	return defaultWindowKB << 10
+}
 
 func (c config) idle() time.Duration {
 	if c.IdleTimeout > 0 {
@@ -111,6 +138,12 @@ func (c config) validate() error {
 	}
 	if c.IdleTimeout < 0 || c.IdleTimeout > 86400 {
 		return errors.New("idle_timeout must be 0-86400 seconds")
+	}
+	if c.Carriers < 0 || c.Carriers > maxCarriers {
+		return fmt.Errorf("carriers must be 0-%d", maxCarriers)
+	}
+	if c.StreamWindowKB != 0 && (c.StreamWindowKB < 64 || c.StreamWindowKB > 65536) {
+		return errors.New("stream_window_kb must be 64-65536")
 	}
 	if len(c.Routes) == 0 {
 		return errors.New("at least one route is required")

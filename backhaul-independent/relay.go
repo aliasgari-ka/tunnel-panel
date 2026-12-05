@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"net"
@@ -37,12 +38,15 @@ func relayTCP(local *net.TCPConn, remote channel, idle time.Duration) {
 		}
 	}()
 	go func() {
-		buf := make([]byte, tcpChunk)
+		// the frame header goes in front of the data in one buffer: no copy and no new
+		// buffer per chunk (that was a 32 KB allocation per read at full speed)
+		buf := make([]byte, 2+tcpChunk)
 		for {
-			n, err := local.Read(buf)
+			n, err := local.Read(buf[2:])
 			if n > 0 {
 				touch()
-				if writeErr := writeFrame(remote, buf[:n]); writeErr != nil {
+				binary.BigEndian.PutUint16(buf, uint16(n))
+				if writeErr := writeAll(remote, buf[:2+n]); writeErr != nil {
 					done <- writeErr
 					return
 				}
