@@ -31,6 +31,7 @@ const (
 	rkReapply  = "reapply"  // the tunnel is applied again
 	rkSwitcher = "switcher" // the switcher (Iran) and probe server (foreign) renewed in place
 	rkMemory   = "memory"   // Go memory drop-ins on the units (memtune.go)
+	rkPorts    = "ports"    // listening ports kept out of the ephemeral range (listenports.go)
 )
 
 // impacts on the users
@@ -308,6 +309,18 @@ func (a *App) repairCheck(ctx context.Context, t *Tunnel) (*RepairTunnel, *repai
 			add(rkMemory, fmt.Sprintf("Go memory settings missing on %d unit(s)", irN+khN), impNone, side)
 		}
 	}
+	// ports a service listens on (x-ui inbounds above all) that an outgoing connection may take:
+	// the service can't listen again after a restart (listenports.go). Looked at even when the
+	// tunnel is applied again — that doesn't reserve them
+	if irP, khP := listenPortsNeed(cctx, ir, kh); len(irP)+len(khP) > 0 {
+		side, ps := "both", append(append([]string(nil), irP...), khP...)
+		if len(khP) == 0 {
+			side = "iran"
+		} else if len(irP) == 0 {
+			side = "foreign"
+		}
+		add(rkPorts, fmt.Sprintf("listening port(s) %s not reserved — an outgoing connection may take one and the service can't start again", strings.Join(ps, " ")), impNone, side)
+	}
 	return done()
 }
 
@@ -405,7 +418,7 @@ func (a *App) repairApplyOne(ctx context.Context, j *Job, t *Tunnel, allow func(
 			mark(it, "left", why)
 			continue
 		}
-		if reapplied && it.Kind != rkReapply {
+		if reapplied && it.Kind != rkReapply && it.Kind != rkPorts { // (applying again reserves no ports)
 			mark(it, "done", "applied again")
 			continue // applied again: the rest is new anyway
 		}
@@ -425,6 +438,14 @@ func (a *App) repairApplyOne(ctx context.Context, j *Job, t *Tunnel, allow func(
 			cancel()
 			if n == 0 {
 				err = fmt.Errorf("no unit took the memory settings")
+			}
+		case rkPorts:
+			cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+			var n int
+			n, err = listenPortsFix(cctx, env.ir, env.kh)
+			cancel()
+			if err == nil && n == 0 {
+				err = fmt.Errorf("no port could be reserved")
 			}
 		}
 		if err != nil {
