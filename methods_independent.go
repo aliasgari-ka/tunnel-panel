@@ -63,12 +63,17 @@ func independentPlans(c *buildCtx) (ir, kh SidePlan, err error) {
 	if err != nil || control < 1 || control > 65535 || strconv.Itoa(control) != port {
 		return ir, kh, fmt.Errorf("invalid independent relay tunnel port")
 	}
-	if err := validatePorts(c.T.Ports, map[int]string{control: "the relay control listener"}); err != nil {
-		return ir, kh, err
-	}
+	// expandPortPairs, not validatePorts: a hot-standby path's ports carry a destination host
+	// ("51339=127.0.0.1:49002", the switcher's probe port), which the user-entry check refuses
+	// — the relay could not start as a path at all
 	pairs, err := expandPortPairs(c.T.Ports, 512)
 	if err != nil {
 		return ir, kh, err
+	}
+	for _, p := range pairs {
+		if p.listen == port {
+			return ir, kh, fmt.Errorf("Port %d is used by the relay control listener on the Iran server; forwarding it would clash with it.", control)
+		}
 	}
 	bind := ipAny(c.T.Family)
 	var serverRoutes, clientRoutes strings.Builder
