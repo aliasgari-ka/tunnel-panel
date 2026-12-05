@@ -25,15 +25,26 @@ jobs:
         with:
           go-version-file: go.mod
       - name: qemu-user (binfmt)
-        if: matrix.arch != 'amd64'
+        if: matrix.arch != 'amd64' && matrix.arch != 'mips' && matrix.arch != 'mipsle'
         uses: docker/setup-qemu-action@v3
         with:
           platforms: all
+      # the binfmt image has no 32-bit MIPS: Ubuntu's qemu-user runs those tests (go test -exec)
+      - name: qemu-user for 32-bit MIPS (apt)
+        if: matrix.arch == 'mips' || matrix.arch == 'mipsle'
+        timeout-minutes: 8
+        run: |
+          inst() { sudo timeout 180 apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 "$@"; }
+          inst update -qq || inst update -qq
+          inst install -y -qq qemu-user || inst install -y -qq qemu-user
       - name: Cross-compile and test under qemu
         env:
           ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
+          EXEC=""
+          case "$ARCH" in mips) EXEC=qemu-mips ;; mipsle) EXEC=qemu-mipsel ;; esac
+          [ "$ARCH" = amd64 ] || export TP_EMULATED=1
           case "$ARCH" in
             arm) export GOARCH=arm GOARM=7 ;;
             armv5) export GOARCH=arm GOARM=5 ;;
@@ -48,10 +59,10 @@ jobs:
           (cd backhaul-independent && go build -mod=vendor -trimpath -ldflags "-s -w" -o /tmp/core . && go vet -mod=vendor .)
           file /tmp/tp-agent /tmp/core
           # the binaries start on this CPU (their usage text, not an exec format error)
-          /tmp/core -h 2>&1 | tee /tmp/out || true
+          $EXEC /tmp/core -h 2>&1 | tee /tmp/out || true
           grep -q "config" /tmp/out
-          /tmp/tp-agent -h 2>&1 | head -5 | tee /tmp/out || true
+          $EXEC /tmp/tp-agent -h 2>&1 | head -5 | tee /tmp/out || true
           grep -qi "usage\|flag\|-" /tmp/out
           # qemu is ~5-20x slower: give the timing tests room
-          (cd backhaul-independent && go test -mod=vendor -count=1 -timeout 30m .)
-          go test -count=1 -timeout 20m ./internal/... ./cmd/tp-agent/...
+          (cd backhaul-independent && go test -mod=vendor -count=1 -timeout 30m ${EXEC:+-exec $EXEC} .)
+          go test -count=1 -timeout 20m ${EXEC:+-exec $EXEC} ./internal/... ./cmd/tp-agent/...
