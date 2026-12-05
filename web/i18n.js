@@ -1924,6 +1924,7 @@ window.TP_FA = {
 "nothing to fix any more": "دیگر چیزی برای تعمیر نیست",
 "cancelled": "لغو شد",
 "no unit took the memory settings": "هیچ سرویسی تنظیمات حافظه را نگرفت",
+"no port could be reserved": "هیچ پورتی رزرو نشد",
 "needs your OK: users are cut or moved": "تأیید شما لازم است: کاربران قطع یا جابه‌جا می‌شوند",
 "needs your OK: new connections pause ~1 s": "تأیید شما لازم است: اتصال‌های تازه حدود ۱ ثانیه مکث می‌کنند",
 "Iran server unreachable — the tunnel is applied again": "سرور ایران در دسترس نیست — تانل دوباره اعمال می‌شود",
@@ -1990,6 +1991,7 @@ window.TP_FA = {
     [/^unit (\S+) (\S+) on the (Iran|foreign) server — the tunnel is applied again$/, (m, u, st, side) => 'سرویس ' + u + ' روی سرور ' + (side === 'Iran' ? 'ایران' : 'خارج') + ' ' + (st === 'failed' ? 'خراب شده' : st === 'inactive' ? 'خاموش است' : st) + ' — تانل دوباره اعمال می‌شود'],
     [/^Golden-GRE relay outdated on the (Iran|foreign) server \((\S+) → (\S+)\) — the tunnel is applied again$/, (m, side, a, b) => 'رله‌ی Golden-GRE روی سرور ' + (side === 'Iran' ? 'ایران' : 'خارج') + ' قدیمی است (از ' + a + ' به ' + b + ') — تانل دوباره اعمال می‌شود'],
     [/^Go memory settings missing on (\d+) unit\(s\)$/, 'تنظیمات حافظهٔ Go روی $1 سرویس نیست'],
+    [/^listening port\(s\) ([\d ]+) not reserved — an outgoing connection may take one and the service can't start again$/, 'پورت‌های $1 که سرویسی رویشان گوش می‌دهد رزرو نیستند — یک اتصال خروجی ممکن است یکی را بگیرد و سرویس دوباره بالا نیاید'],
     [/^paths differ from the route's choices: (\d+) to add, (\d+) to remove$/, (m, a, d) => 'مسیرها با انتخاب‌های این مسیر یکی نیستند: ' + (+a ? a + ' اضافه' : '') + (+a && +d ? '، ' : '') + (+d ? d + ' حذف' : '')],
     [/^(Iran|foreign) server unreachable: ([\s\S]+)$/, (m, side, e) => 'سرور ' + (side === 'Iran' ? 'ایران' : 'خارج') + ' در دسترس نیست: ' + e],
     // removing a hot-standby path from the card (hsremove.go)
