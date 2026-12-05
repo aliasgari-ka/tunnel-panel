@@ -12,7 +12,8 @@ import (
 func runServer(ctx context.Context, c config, tlsConfig *tls.Config) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	listener, err := net.Listen("tcp", c.Address)
+	// carriers accepted here inherit the listener's congestion control
+	listener, err := (&net.ListenConfig{Control: carrierControl(c)}).Listen(ctx, "tcp", c.Address)
 	if err != nil {
 		return err
 	}
