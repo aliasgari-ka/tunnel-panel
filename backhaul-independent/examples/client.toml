@@ -1,0 +1,15 @@
+role = "client"
+transport = "wssmux"
+address = "127.0.0.1:8443"
+token_env = "BACKHAUL_RELAY_TOKEN"
+ca_file = "server.crt"
+
+[[route]]
+id = "app"
+network = "tcp"
+address = "127.0.0.1:8080"
+
+[[route]]
+id = "dns"
+network = "udp"
+address = "127.0.0.1:5353"

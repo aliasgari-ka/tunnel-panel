@@ -238,8 +238,8 @@ func TestBackpack2IsOptIn(t *testing.T) {
 		}
 	}
 	for _, m := range methods {
-		if m.OptIn != contains(ids, m.ID) {
-			t.Errorf("%s: opt-in=%v — only the v2 methods are", m.ID, m.OptIn)
+		if m.OptIn != (contains(ids, m.ID) || m.ID == independentRelayID) {
+			t.Errorf("%s: opt-in=%v — only the v2 methods and the independent relay are", m.ID, m.OptIn)
 		}
 	}
 

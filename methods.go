@@ -35,6 +35,9 @@ type Unit struct {
 	ExtraPost []string
 	// RestartSec: the wait before systemd restarts a crashed daemon (0 = 3 s)
 	RestartSec int
+	// EnvironmentFile: a 0600 file of VAR=value lines (secrets the core reads from its
+	// environment, kept out of the unit and the process list)
+	EnvironmentFile string
 }
 
 // SidePlan is everything to do on one host for a method.
@@ -72,6 +75,9 @@ func renderUnit(u Unit) string {
 	fmt.Fprintf(&b, "[Unit]\nDescription=%s\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=%s\n", desc, typ)
 	if u.RemainAfterExit {
 		b.WriteString("RemainAfterExit=yes\n")
+	}
+	if u.EnvironmentFile != "" {
+		b.WriteString("EnvironmentFile=" + u.EnvironmentFile + "\n")
 	}
 	if u.ExecStartPre != "" {
 		b.WriteString("ExecStartPre=" + u.ExecStartPre + "\n")
@@ -289,7 +295,7 @@ var methodGroups = map[string]string{
 	"bp_reverse": "BackPack", "bp_l3": "BackPack", "bp_multi": "BackPack", "bp_pckfec": "BackPack", "bp_pckturbo": "BackPack",
 	"bp2_reverse": "BackPack", "bp2_rpck": "BackPack", "bp2_pck": "BackPack",
 	"gre": groupKernel, "direct6": groupKernel, "ipsec6": groupKernel, "espsk": groupKernel, "wg": groupKernel,
-	"frp": "Other", "golden": "Other", "icmp": "Other", "paqet": "Other", "spoof": "Other",
+	"frp": "Other", "golden": "Other", independentRelayID: "Other", "icmp": "Other", "paqet": "Other", "spoof": "Other",
 	"tpk": "TP", "tpk_rev": "TP",
 }
 
@@ -457,7 +463,7 @@ func buildPlansRedirect(m *Method, t *Tunnel, srv, fsrv *Server, set Settings, r
 // tunnelListenPort is the port each side listens on for the tunnel itself ("" = none).
 func tunnelListenPort(m *Method, t *Tunnel, get func(string) string, d derived) (ir, kh string) {
 	switch m.ID {
-	case "backhaul", "bp_reverse", "bp_multi", "bp_pckfec", "bp_pckturbo", "premium1":
+	case "backhaul", "bp_reverse", "bp_multi", "bp_pckfec", "bp_pckturbo", "premium1", independentRelayID:
 		return portOr(get("tunnel_port"), d.BasePort), ""
 	case "bp2_reverse":
 		return bp2TunnelPort(get("tunnel_port"), get("transport"), d.BasePort), ""

@@ -13,6 +13,11 @@ for a in amd64 arm64; do
   CGO_ENABLED=0 GOOS=linux GOARCH="$a" go build -trimpath -buildvcs=false -ldflags "-s -w" -o "assets/tp-agent-$a" ./cmd/tp-agent
 done
 
+echo "==> building the independent relay core for amd64 and arm64"
+for a in amd64 arm64; do
+  (cd backhaul-independent && CGO_ENABLED=0 GOOS=linux GOARCH="$a" go build -mod=vendor -trimpath -buildvcs=false -ldflags "-s -w" -o "../assets/backhaul-independent-$a" .)
+done
+
 echo "==> compiling golden-gre-relay (amd64, arm64)"
 if command -v gcc >/dev/null 2>&1; then
   gcc -O2 -w -pthread -static -o assets/golden-gre-relay-amd64 \
