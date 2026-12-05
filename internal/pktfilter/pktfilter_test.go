@@ -38,7 +38,8 @@ func run(t *testing.T, prog []bpf.RawInstruction, pkt []byte) bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return n > 0
+	// not n > 0: the VM returns the accept value as an int, and 0xffffffff is -1 on 32-bit CPUs
+	return n != 0
 }
 
 var spec = Spec{Peer: net.ParseIP("81.12.32.18"), Proto: 6, SPort: 443, DPort: 443}

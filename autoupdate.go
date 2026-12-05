@@ -217,7 +217,8 @@ func (a *App) autoUpdateCheck() (string, error) {
 }
 
 func (a *App) updCheckOnce() (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	// the binary carries every CPU's helpers (~110 MB): room for a slow link
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
 	rel, err := updLatest(ctx)
 	if err != nil {
@@ -304,7 +305,7 @@ func updCommit(v string) string {
 	return c
 }
 
-var updHTTP = &http.Client{Timeout: 3 * time.Minute}
+var updHTTP = &http.Client{Timeout: 10 * time.Minute}
 
 func updGet(ctx context.Context, url, accept string) (*http.Response, error) {
 	return updGetIf(ctx, url, accept, "")

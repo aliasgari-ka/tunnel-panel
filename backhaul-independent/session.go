@@ -330,8 +330,9 @@ func (s *peerSlot) handle(ctx context.Context, c config, conn channel, authentic
 func muxConfig(cfg config) *smux.Config {
 	c := smux.DefaultConfig()
 	c.Version = 2
-	c.MaxReceiveBuffer = 256 << 20
-	c.MaxStreamBuffer = cfg.streamWindow()
+	// on a server under 4 GB both follow its memory (lowmem.go)
+	c.MaxReceiveBuffer = sessionBuffer(cfg.carriers())
+	c.MaxStreamBuffer = streamBuffer(cfg.streamWindow(), c.MaxReceiveBuffer)
 	// one relay chunk (32 KiB + its 2-byte header) per smux frame: at 32 KiB every chunk went
 	// out as a full frame plus a 2-byte one
 	c.MaxFrameSize = 65535

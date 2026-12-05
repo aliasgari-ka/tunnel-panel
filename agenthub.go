@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -101,7 +102,10 @@ func (hub *AgentHub) Listen(addr, dir string, settings func() Settings) error {
 			return
 		}
 		arch := strings.TrimPrefix(r.URL.Path, "/agent/bin/")
-		b, err := assetBytes("tp-agent-" + arch)
+		b, err := []byte(nil), fmt.Errorf("unknown arch")
+		if slices.Contains(helperArches, arch) {
+			b, err = helperBytes("tp-agent", arch)
+		}
 		if err != nil {
 			http.Error(w, "no agent build for "+arch, 404)
 			return
@@ -215,7 +219,7 @@ func agentInstallScript(connect, token, pin string) string {
 	return fmt.Sprintf(`#!/bin/bash
 set -e
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
-A=amd64; case "$(uname -m)" in aarch64|arm64) A=arm64;; esac
+` + archShell + `
 PIN='sha256//%[3]s'
 echo "downloading tp-agent ($A) from the panel"
 curl -fsSk --pinnedpubkey "$PIN" -o /usr/local/bin/tp-agent.new "https://%[1]s/agent/bin/$A?t=%[2]s"

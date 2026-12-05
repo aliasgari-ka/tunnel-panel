@@ -9,7 +9,12 @@ permissions:
   contents: write
 
 jobs:
+  # every CPU's core and tp-agent: cross-compiled and tested under qemu before anything ships
+  arches:
+    uses: ./.github/workflows/arches.yml
+
   build:
+    needs: arches
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,10 +37,19 @@ jobs:
           # VERSION: what the panels' automatic update installs (it must match the binary's --version)
           dist/tunnel-panel-amd64 --version | awk '{print $2}' > dist/VERSION && cat dist/VERSION
           cd dist && sha256sum tunnel-panel-amd64 tunnel-panel-arm64 VERSION > SHA256SUMS && cat SHA256SUMS
+          # every CPU's helpers made it into the panel (a build that lost one fails here)
+          cd .. && for a in amd64 arm64; do for h in tp-agent backhaul-independent; do test -s assets/$h-$a; done; done
+          for a in 386 arm armv5 mips mipsle mips64 mips64le riscv64 ppc64le s390x loong64; do for h in tp-agent backhaul-independent; do gzip -t assets/$h-$a.gz; done; done
+          ls -la assets dist
       # Only main (or a v* tag) becomes "latest", which every panel's automatic update installs.
       # A run on any other branch goes to the "branch-build" pre-release instead: on 2026-11-14 a
       # branch run overwrote "latest" and the panel auto-updated to a build that was not on main.
+      - name: Release tag
+        id: tag
+        run: echo "tag=${{ github.ref_type == 'tag' && github.ref_name || (github.ref == 'refs/heads/main' && 'latest' || 'branch-build') }}" >> "$GITHUB_OUTPUT"
       - name: Publish release
+        id: publish
+        continue-on-error: true # verified (and re-uploaded) below
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || (github.ref == 'refs/heads/main' && 'latest' || 'branch-build') }}
@@ -46,6 +60,16 @@ jobs:
             dist/tunnel-panel-arm64
             dist/SHA256SUMS
             dist/VERSION
+      - name: Verify every asset (upload again when one is missing or different)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view "${{ steps.tag.outputs.tag }}" >/dev/null 2>&1 || {
+            echo "the publish step made no release: creating it"
+            gh release create "${{ steps.tag.outputs.tag }}" --title "${{ steps.tag.outputs.tag }}" --notes "" ${{ (github.ref_type != 'tag' && github.ref != 'refs/heads/main') && '--prerelease' || '' }}
+          }
+          bash .github/scripts/verify-release.sh "${{ steps.tag.outputs.tag }}" dist/tunnel-panel-amd64 dist/tunnel-panel-arm64 dist/SHA256SUMS dist/VERSION
 
   # box64 runs the amd64-only Backhaul Premium v2 core on ARM servers (ipx needs it: qemu-user
   # can't open ipx's packet socket). Ubuntu 22.04 has no box64 package, so it is built here
@@ -84,9 +108,20 @@ jobs:
           out/box64-arm64 --version
           (cd out && sha256sum box64-arm64 > box64-arm64.sha256 && cat box64-arm64.sha256)
       - name: Publish box64 with the release
+        continue-on-error: true # verified (and re-uploaded) below
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || (github.ref == 'refs/heads/main' && 'latest' || 'branch-build') }}
           files: |
             out/box64-arm64
             out/box64-arm64.sha256
+      - uses: actions/checkout@v4
+        with:
+          path: src-verify
+          sparse-checkout: .github/scripts
+      - name: Verify box64 on the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          bash src-verify/.github/scripts/verify-release.sh "${{ github.ref_type == 'tag' && github.ref_name || (github.ref == 'refs/heads/main' && 'latest' || 'branch-build') }}" out/box64-arm64 out/box64-arm64.sha256

@@ -27,25 +27,25 @@ func pushArtifacts(ctx context.Context, j *Job, label string, h Host, arts []Art
 	}
 	// the CPU and what is installed now, in one round trip
 	var check strings.Builder
-	check.WriteString("echo \"TP-ARCH $(uname -m)\"\n")
+	check.WriteString(archProbe + "\n")
 	for _, art := range arts {
 		fmt.Fprintf(&check, "sha256sum %s 2>/dev/null || true\n", shq(art.Dest))
 	}
 	out, err := h.Run(ctx, check.String(), nil)
-	arch := ""
+	arch, found, archErr := parseArchProbe(out)
 	have := map[string]string{} // dest -> sum on the host
 	for _, l := range strings.Split(out, "\n") {
-		if f := strings.Fields(l); len(f) == 2 && f[0] == "TP-ARCH" {
-			arch = goArch(f[1])
-		} else if len(f) == 2 && len(f[0]) == 64 {
+		if f := strings.Fields(l); len(f) == 2 && len(f[0]) == 64 {
 			have[f[1]] = f[0]
 		}
 	}
 	if err != nil {
 		return fmt.Errorf("detect arch: %w", err)
 	}
-	if arch == "" {
-		arch = goArch("") // as hostArch: an answer it doesn't know is amd64
+	if !found {
+		arch = "amd64" // no answer at all (an old fake host in tests): as before
+	} else if archErr != nil {
+		return archErr // a CPU the panel has no builds for: say so instead of pushing amd64
 	}
 	type item struct {
 		art  Artifact
