@@ -26,3 +26,14 @@ func TestHSSwitcherVersion(t *testing.T) {
 		t.Fatalf("%q is not a line of the switcher", hsSwitcherVersion)
 	}
 }
+
+// Manual mode takes the users back to the chosen path, so its failover line must not say
+// they don't go back: only auto mode stays away.
+func TestHSSwitcherNoGoBackOnlyInAuto(t *testing.T) {
+	if n := strings.Count(hsSwitcher, "they don't go back to it"); n != 1 {
+		t.Fatalf("%d lines say it", n)
+	}
+	if !strings.Contains(hsSwitcher, `[ "$M" = auto ] && quick="$quick: they don't go back to it"`) {
+		t.Fatal("the note is not limited to auto mode")
+	}
+}

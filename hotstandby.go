@@ -779,7 +779,9 @@ while true; do
     # comparisons leave it for NOBACK (unless theirs degrades). Seen live on تانل xe100-xe101
     # (BackPack Multi v6) and uk (BackPack PCK-FEC): back to the slow path, down again 40-370 s
     # later, back again — 94 times in 24 h, every planned move of the hour spent on it.
-    [ $best -ge 0 ] && [ $held -lt ${LOADDROP:-600} ] && quick=" — it dropped ${held}s after the users went to it: they don't go back to it"
+    [ $best -ge 0 ] && [ $held -lt ${LOADDROP:-600} ] && quick=" — it dropped ${held}s after the users went to it"
+    # only auto mode stays away: manual takes them back to the chosen path once it is stable
+    [ -n "$quick" ] && [ "$M" = auto ] && quick="$quick: they don't go back to it"
     [ $best -ge 0 ] && use $best "path $was down for $((now - ${since[$was]:-$now}))s — took path $best: loss $(pc ${ql[$best]})%, rtt ${qr[$best]:-?} ms, up $((now - ${since[$best]:-$now}))s$quick"
     # remember the first path of a run of outages; landing back on it ends the run
     if [ $best -ge 0 ]; then
